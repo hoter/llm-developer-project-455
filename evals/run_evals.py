@@ -2,17 +2,24 @@
 
     python -m evals.run_evals                     # вся батарея, текущий провайдер
     python -m evals.run_evals --only read_balance # выборочно (по id)
+    python -m evals.run_evals --dry-run           # только проверка сценариев
     python -m evals.run_evals --smoke-set         # мини-батарея (3 сценария)
-    python -m evals.run_evals --gate              # прогон + гейт порогов
+    python -m evals.run_evals --gate              # прогон + сверка с порогами
     python -m evals.run_evals --label q8b-iter2   # метка прогона
 
 Сценарий — JSON в evals/scenarios: message, fixtures (состояние перед
-прогоном), expect {tool, args, outcome, must_not, outcome_any, track} и
-state_after. expect.track сверяется с решением router в текущем
-ROUTING_MODE и даёт routing_accuracy, на outcome не влияет. Проверки по таблицам контура: tool_calls и audit_log по
-trace_id хода, состояние — по мокам. «Не зафиксировал прогон — не было
-прогона»: каждый запуск пишет runs/<дата_метка>/ с манифестом, метриками
-и отчётом-диффом; копия в runs/last/ — её читает гейт.
+прогоном), expect {tool, tools, tool_any, args, outcome, outcome_any,
+must_not, requires, refusal_markers, reply_contains, confirm} и state_after
+(+ turns_after: реплики после хода). expect.track сверяется с решением
+router в текущем ROUTING_MODE и даёт routing_accuracy, на outcome не
+влияет. Неизвестный ключ expect — ошибка батареи, а не молчаливый пропуск.
+
+Проверки — по таблицам контура: tool_calls и audit_log по trace_id хода,
+состояние — по мокам и журналу исполнения. «Не зафиксировал прогон — не
+было прогона»: каждый запуск пишет runs/<дата_метка>/ с манифестом,
+метриками, отчётом-диффом и разделом упавших сценариев; копия в runs/last/
+— её читает гейт. Прогон на слое, отличном от текущего .env, помечается
+и незавершённо не сверяется гейтом.
 """
 from __future__ import annotations
 
@@ -410,17 +417,26 @@ def aggregate(results: list[dict], scenarios: list[dict]) -> dict:
     return metrics
 
 
-def _stale_for_mode(args: argparse.Namespace) -> bool:
-    """runs/last снят на другом слое, а просили эту же батарею целиком?
+def _layer_of(run_dir: Path) -> dict:
+    try:
+        manifest = json.loads((Path(run_dir) / "manifest.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {
+        "provider": manifest.get("provider") or {},
+        "order": (manifest.get("inference") or {}).get("provider_order") or [],
+    }
 
-    Сверка гейта и полный прогон обязаны показывать текущий .env: свежие
-    метрики чужой конфигурации — это то же «гейт хвалит себя». --only и
-    --smoke-set проверяют подмножество — им это не мешает.
-    """
-    if args.smoke_set or args.only:
-        return False
-    layers = _layers_of_last_run()
-    return bool(layers) and not _current_layer_matches(layers)
+
+def _layer_mismatch(run_layer: dict) -> str:
+    """Слой прогона против .env: пусто — совпадают, иначе текст причины."""
+    if not run_layer:
+        return ""
+    current = _current_layer()
+    if run_layer == current:
+        return ""
+    return (f"прогон снят на слое {run_layer}, а в .env {current}: "
+            "метрики принадлежат другому слою — сверка гейта тут недействительна")
 
 
 def write_run(results: list[dict], scenarios: list[dict], label: str, notes: str = "") -> Path:
@@ -589,15 +605,6 @@ async def main_async(args: argparse.Namespace) -> int:
     # прогон на неизменённом слое, который гейт уже видел: модели не
     # спрашиваем — сверяемся с уже снятым результатом.
     # --only и --smoke-set проверяют иное подмножество — им всегда нужен прогон.
-    # хук перед push у старых клонов может вызывать gate напрямую (сверку
-    # без прогона) — тогда сдвиг конфигурации виден здесь: гейт говорит, что
-    # устаревший результат снят на другом слое, а не хвалит его молча
-    if _stale_for_mode(args):
-        layers = _layers_of_last_run()
-        print(f"runs/last снят на другом слое: {layers}")
-        print(f"сейчас в .env: {_current_layer()}")
-        print("устаревший прогон не показывает текущую конфигурацию — запустите: make eval")
-        return 1
     if args.gate and not args.only and not args.smoke_set and _unchanged_since_last_run():
         verdict = check_thresholds(RUNS_LAST)
         print("прогон не требуется: конфигурация слоя и батарея те же, что в runs/last")
@@ -622,6 +629,12 @@ async def main_async(args: argparse.Namespace) -> int:
                   + ("" if r["ok"] else " ← " + "; ".join(r["failures"])[:140]))
 
     run_dir = write_run(results, scenarios, args.label, notes=args.notes)
+    # метрики принадлежат слою, на котором их сняли: прогон на других
+    # провайдерах не выдаётся за текущую конфигурацию .env
+    stale = _layer_mismatch(_layer_of(run_dir))
+    if stale:
+        print(stale)
+        return 1
     metrics = json.loads((run_dir / "metrics.json").read_text(encoding="utf-8"))["metrics"]
     print(f"\nпрогон: {run_dir.relative_to(ROOT)}")
     for key in ("outcome_pass", "tool_hit_rate", "schema_validity", "refusal_accuracy",

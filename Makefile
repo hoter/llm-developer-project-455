@@ -74,7 +74,7 @@ gate:
 	@test -f runs/last/metrics.json || { echo "нет runs/last — сначала прогон: make eval"; exit 1; }
 	@HOOKS_PATH="$$(git config --get core.hooksPath)" python -c "import os;print('хук перед push:', os.environ.get('HOOKS_PATH') or 'НЕ настроен — make hooks')"
 	@echo "провайдер в .env: $${LLM_PROVIDER_ORDER:-не задан}; runs/last: $$(python -c 'import json;m=json.load(open("runs/last/manifest.json"));p=m.get("provider") or {};print(p.get("name","?"),"/",p.get("model","?"))' 2>/dev/null)"
-	python -m evals.run_evals --gate
+	python -m evals.gate
 
 smoke-battery:
 	python -m evals.smoke_battery

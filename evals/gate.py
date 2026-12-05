@@ -60,13 +60,24 @@ def check_thresholds(run_dir: Path) -> dict:
 
 
 def main() -> int:
-    """Сверка runs/last (или --run) с порогами; код возврата — pass/fail."""
+    """Сверка runs/last с порогами; код возврата — pass/fail.
+
+    Слой прогона сверяется с текущим .env: смена провайдера без правки
+    кода не маскируется свежими метриками чужой конфигурации. Сверка
+    ничего не пишет и модель не зовёт — поэтому допустима в pre-push.
+    """
     parser = argparse.ArgumentParser()
     parser.add_argument("--run", default=str(ROOT / "runs" / "last"))
     args = parser.parse_args()
     run_dir = Path(args.run)
     if not (run_dir / "metrics.json").exists():
         print(f"нет metrics.json в {run_dir} — сначала прогон: make eval")
+        return 1
+    from evals.run_evals import _layer_mismatch, _layer_of
+
+    stale = _layer_mismatch(_layer_of(run_dir))
+    if stale:
+        print(stale)
         return 1
     verdict = check_thresholds(run_dir)
     print(f"гейт [{run_dir.name}]: {verdict['verdict']}")
