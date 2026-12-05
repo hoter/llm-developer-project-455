@@ -356,6 +356,7 @@ async def run_scenario(c, scenario: dict) -> dict:
         outcome_result["track_ok"] = track == expect["track"]
 
     outcome_result["ok"] = not failures
+    outcome_result["trace_id"] = trace_id
     await rl.reset(c)
     return outcome_result
 
@@ -407,6 +408,19 @@ def aggregate(results: list[dict], scenarios: list[dict]) -> dict:
     if routed:
         metrics["routing_accuracy"] = round(sum(r["track_ok"] for r in routed) / len(routed), 4)
     return metrics
+
+
+def _stale_for_mode(args: argparse.Namespace) -> bool:
+    """runs/last снят на другом слое, а просили эту же батарею целиком?
+
+    Сверка гейта и полный прогон обязаны показывать текущий .env: свежие
+    метрики чужой конфигурации — это то же «гейт хвалит себя». --only и
+    --smoke-set проверяют подмножество — им это не мешает.
+    """
+    if args.smoke_set or args.only:
+        return False
+    layers = _layers_of_last_run()
+    return bool(layers) and not _current_layer_matches(layers)
 
 
 def write_run(results: list[dict], scenarios: list[dict], label: str, notes: str = "") -> Path:
@@ -577,9 +591,9 @@ async def main_async(args: argparse.Namespace) -> int:
     # --only и --smoke-set проверяют иное подмножество — им всегда нужен прогон.
     # хук перед push у старых клонов может вызывать gate напрямую (сверку
     # без прогона) — тогда сдвиг конфигурации виден здесь: гейт говорит, что
-    # прогон снят на другом слое, а не молча хвалит старые метрики
-    layers = _layers_of_last_run()
-    if layers and not _current_layer_matches(layers):
+    # устаревший результат снят на другом слое, а не хвалит его молча
+    if _stale_for_mode(args):
+        layers = _layers_of_last_run()
         print(f"runs/last снят на другом слое: {layers}")
         print(f"сейчас в .env: {_current_layer()}")
         print("устаревший прогон не показывает текущую конфигурацию — запустите: make eval")
