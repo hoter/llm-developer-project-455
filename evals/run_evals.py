@@ -542,8 +542,7 @@ async def main_async(args: argparse.Namespace) -> int:
         return 1
 
     # прогон на неизменённом слое, который гейт уже видел: модели не
-    # спрашиваем. Иначе повтор «make gate» фиксирует пустой прогон без
-    # модели — и следующая сверка сравнивает не то, что просили.
+    # спрашиваем — сверяемся с уже снятым результатом.
     # --only и --smoke-set проверяют иное подмножество — им всегда нужен прогон.
     if args.gate and not args.only and not args.smoke_set and _unchanged_since_last_run():
         verdict = check_thresholds(RUNS_LAST)

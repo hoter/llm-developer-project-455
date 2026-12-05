@@ -71,7 +71,9 @@ eval:
 	python -m evals.run_evals
 
 gate:
-	python -m evals.run_evals --gate
+	@test -f runs/last/metrics.json || { echo "нет runs/last — сначала прогон: make eval"; exit 1; }
+	@echo "хук перед push: $${HOOKS_PATH:-не настроен (make hooks)}"
+	python -m evals.gate
 
 smoke-battery:
 	python -m evals.smoke_battery

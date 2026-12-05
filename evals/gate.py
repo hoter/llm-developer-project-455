@@ -4,8 +4,9 @@
     python -m evals.gate --run <путь>       # сверить конкретный прогон
 
 Порог — договорённость команды: изменение thresholds.json ревьюится
-как код. Гейт молчит про стиль и формулировки — только проверяемые
-исходы: outcome, инструменты, схема, отказы.
+как код. Гейт сверяет уже снятый прогон и модели не зовёт; новый прогон
+делает make eval — это эксперимент и стоит минут модели. Проверяемые
+исходы — outcome, инструменты, схема, отказы.
 """
 from __future__ import annotations
 
@@ -55,20 +56,21 @@ def check_thresholds(run_dir: Path) -> dict:
     return {"verdict": verdict, "lines": lines, "metrics": metrics}
 
 
-def main() -> None:
+def main() -> int:
+    """Сверка runs/last (или --run) с порогами; код возврата — pass/fail."""
     parser = argparse.ArgumentParser()
     parser.add_argument("--run", default=str(ROOT / "runs" / "last"))
     args = parser.parse_args()
     run_dir = Path(args.run)
     if not (run_dir / "metrics.json").exists():
-        print(f"нет metrics.json в {run_dir} — сначала прогон: python -m evals.run_evals")
-        raise SystemExit(1)
+        print(f"нет metrics.json в {run_dir} — сначала прогон: make eval")
+        return 1
     verdict = check_thresholds(run_dir)
     print(f"гейт [{run_dir.name}]: {verdict['verdict']}")
     for line in verdict["lines"]:
         print(f"  {line}")
-    raise SystemExit(0 if verdict["verdict"] == "pass" else 1)
+    return 0 if verdict["verdict"] == "pass" else 1
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
