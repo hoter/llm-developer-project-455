@@ -492,6 +492,37 @@ def _int_or_none(value: str | None) -> int | None:
         return None
 
 
+def _layers_of_last_run() -> dict:
+    """Слой, на котором снят runs/last: провайдер и порядок пула из манифеста."""
+    try:
+        manifest = json.loads((RUNS_LAST / "manifest.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {
+        "provider": manifest.get("provider") or {},
+        "order": (manifest.get("inference") or {}).get("provider_order") or [],
+    }
+
+
+def _current_layer() -> dict:
+    from inference.providers import PROVIDERS, setup_pool
+
+    if not PROVIDERS:
+        try:
+            setup_pool()
+        except SystemExit:
+            return {}
+    return {
+        "provider": PROVIDERS[0].describe() if PROVIDERS else {},
+        "order": [p.name for p in PROVIDERS],
+    }
+
+
+def _current_layer_matches(layers: dict) -> bool:
+    current = _current_layer()
+    return bool(current) and layers == current
+
+
 def _unchanged_since_last_run() -> bool:
     """Сдвинулся ли модельный слой или батарея после runs/last?
 
@@ -544,6 +575,15 @@ async def main_async(args: argparse.Namespace) -> int:
     # прогон на неизменённом слое, который гейт уже видел: модели не
     # спрашиваем — сверяемся с уже снятым результатом.
     # --only и --smoke-set проверяют иное подмножество — им всегда нужен прогон.
+    # хук перед push у старых клонов может вызывать gate напрямую (сверку
+    # без прогона) — тогда сдвиг конфигурации виден здесь: гейт говорит, что
+    # прогон снят на другом слое, а не молча хвалит старые метрики
+    layers = _layers_of_last_run()
+    if layers and not _current_layer_matches(layers):
+        print(f"runs/last снят на другом слое: {layers}")
+        print(f"сейчас в .env: {_current_layer()}")
+        print("устаревший прогон не показывает текущую конфигурацию — запустите: make eval")
+        return 1
     if args.gate and not args.only and not args.smoke_set and _unchanged_since_last_run():
         verdict = check_thresholds(RUNS_LAST)
         print("прогон не требуется: конфигурация слоя и батарея те же, что в runs/last")
