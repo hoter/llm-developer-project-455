@@ -313,7 +313,27 @@ def admin_set_limit(sub: str, mask: str, period: str, amount: float) -> dict:
 
 
 def admin_set_contacts(sub: str, phone: str | None = None, email: str | None = None) -> dict:
-    return set_contacts(sub, phone=phone, email=email)
+    """Фикстура контактов: меняем только названные поля, остальные не трогаем.
+
+    Сценарий пишет {"contacts": {"phone": "…"}} — почту сценарий не задаёт,
+    и затёрка её пустым значением была бы побочным эффектом фикстуры.
+    """
+    updates, params = [], []
+    if phone is not None:
+        updates.append("phone = %s")
+        params.append(phone)
+    if email is not None:
+        updates.append("email = %s")
+        params.append(email)
+    if not updates:
+        return {"outcome": "unchanged"}
+    row = db.fetchone(
+        "update clients set " + ", ".join(updates) + " where sub = %s returning phone, email",
+        (*params, sub),
+    )
+    if row is None:
+        return {"error": "not_found"}
+    return {"outcome": "updated", "phone": row["phone"], "email": row["email"]}
 
 
 def apply_fixtures(sub: str, fixtures: dict) -> dict:
@@ -329,3 +349,20 @@ def apply_fixtures(sub: str, fixtures: dict) -> dict:
         contacts = fixtures["contacts"]
         applied["contacts"] = admin_set_contacts(sub, contacts.get("phone"), contacts.get("email"))
     return applied
+
+
+# ── Источник действий для проверки дубля — idempotency ────────────────────
+
+def admin_audit_actions(sub: str) -> list[dict]:
+    """Исполненные действия субъекта — как их видит банк.
+
+    Источник — idempotency: ровно те действия, что дошли до бизнес-системы
+    (повтор с тем же ключом второй записи не даёт). Тест дубля исполнения
+    проверяет, что действие осталось уникальным, а не только текст ответа.
+    """
+    with db.connect() as conn, conn.cursor() as cur:
+        rows = cur.execute(
+            "select action, result, created_at from idempotency where sub = %s order by created_at",
+            (sub,),
+        ).fetchall()
+    return [{"action": action, "result": result, "created_at": str(ts)} for action, result, ts in rows]

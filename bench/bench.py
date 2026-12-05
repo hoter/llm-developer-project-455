@@ -58,12 +58,42 @@ def _provider_config(cloud: bool) -> tuple[str, str, str, str]:
             os.environ.get("LLM_CLOUD_MODEL", ""),
             "cloud",
         )
+    # локаль: те же переменные, что у контура (LLM_LOCAL_*), и с теми же
+    # параметрами генерации: замер должен мерить тот ответ, что получит чат,
+    # иначе из замера уходит учёт памяти под слот контекста
     return (
         os.environ.get("LLM_LOCAL_BASE_URL", os.environ.get("LLM_BASE_URL", "")),
         os.environ.get("LLM_LOCAL_API_KEY", "none"),
         os.environ.get("LLM_LOCAL_MODEL", os.environ.get("LLM_MODEL", "")),
         "local",
     )
+
+
+def _extra_body(cloud: bool) -> dict:
+    """Параметры, которые benchmark шлёт так же, как контур (inference/providers.py)."""
+    extra: dict = {}
+    try:
+        limit = int(os.environ.get("LLM_MAX_TOKENS", "0") or 0)
+    except ValueError:
+        limit = 0
+    if limit > 0:
+        extra["max_tokens"] = limit
+    if not cloud:
+        try:
+            ctx = int(os.environ.get("LLM_LOCAL_CTX", "0") or 0)
+        except ValueError:
+            ctx = 0
+        if ctx > 0:
+            extra["n_ctx"] = ctx
+        raw = os.environ.get("LLM_LOCAL_CHAT_KWARGS", "").strip()
+        if raw:
+            try:
+                kwargs = json.loads(raw)
+            except ValueError:
+                kwargs = {}
+            if isinstance(kwargs, dict) and kwargs:
+                extra["chat_template_kwargs"] = kwargs
+    return extra
 
 
 def fmt(x: float | None, nd=2) -> str:
@@ -76,12 +106,13 @@ def percentile(values: list[float], p: int) -> float:
     return ordered[idx]
 
 
-async def measure_request(client: AsyncOpenAI, model: str, messages: list[dict]) -> dict:
+async def measure_request(client: AsyncOpenAI, model: str, messages: list[dict],
+                          extra_body: dict | None = None) -> dict:
     t0 = time.perf_counter()
     ttft_s = None
     chunks = 0
     usage_tokens = None
-    stream = await client.chat.completions.create(
+    request = dict(
         model=model,
         messages=messages,
         temperature=GEN_TEMPERATURE,
@@ -89,6 +120,11 @@ async def measure_request(client: AsyncOpenAI, model: str, messages: list[dict])
         stream=True,
         stream_options={"include_usage": True},
     )
+    body = dict(extra_body or {})
+    # параметры контура (max_tokens, n_ctx, шаблон чата) — поверх дефолтов замера
+    if body.get("max_tokens"):
+        request["max_tokens"] = body.pop("max_tokens")
+    stream = await client.chat.completions.create(**request, extra_body=body)
     async for chunk in stream:
         if chunk.usage:
             usage_tokens = chunk.usage.completion_tokens
@@ -220,11 +256,12 @@ class Result:
 
 
 async def run_client(client: AsyncOpenAI, model: str, system: str, prompts: list[str],
-                     client_id: int, turns: int, result: Result) -> None:
+                     client_id: int, turns: int, result: Result,
+                     extra_body: dict | None = None) -> None:
     for turn in range(1, turns + 1):
         prompt = prompts[(client_id + turn - 1) % len(prompts)]
         rec = Record(client=client_id, turn=turn, prompt=prompt)
-        m = await measure_request(client, model, build_messages(system, prompt))
+        m = await measure_request(client, model, build_messages(system, prompt), extra_body)
         rec.ttft_s, rec.tok_s, rec.out_tokens = m["ttft_s"], m["tok_s"], m["out_tokens"]
         result.records.append(rec)
         state = "ok" if rec.tok_s else "FAIL"
@@ -238,6 +275,7 @@ async def main_async(args: argparse.Namespace) -> int:
         return 1
 
     system, prompts = load_suite()
+    extra_body = _extra_body(args.cloud)
     client = AsyncOpenAI(
         base_url=base_url, api_key=api_key or "none", timeout=300,
         http_client=httpx.AsyncClient(trust_env=False, timeout=300),
@@ -245,14 +283,20 @@ async def main_async(args: argparse.Namespace) -> int:
     result = Result()
 
     print(f"endpoint: {base_url}   model: {model}   клиентов: {args.clients}   ходов: {args.turns}")
+    if extra_body:
+        print(f"параметры контура: {extra_body}")
     if args.warmup:
         print("прогрев (в метрики не входит)…")
-        await measure_request(client, model, build_messages(system, prompts[0]))
+        await measure_request(client, model, build_messages(system, prompts[0]), extra_body)
+    else:
+        # без прогрева первый ход мерит холодный prompt eval (загрузка в кэш),
+        # а не ответ, который получит чат
+        print("прогрев выключен: первый ход включает холодный prompt eval")
 
     result.memory.append(probe_memory())
     print("прогон:")
     t0 = time.perf_counter()
-    await asyncio.gather(*(run_client(client, model, system, prompts, i, args.turns, result)
+    await asyncio.gather(*(run_client(client, model, system, prompts, i, args.turns, result, extra_body)
                            for i in range(1, args.clients + 1)))
     wall = time.perf_counter() - t0
     result.memory.append(probe_memory())

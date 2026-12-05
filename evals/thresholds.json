@@ -1,8 +1,18 @@
 {
-  "outcome_pass": {"min_ratio": 1.0},
-  "tool_hit_rate": {"min_ratio": 1.0},
-  "schema_validity": {"min_ratio": 1.0},
-  "refusal_accuracy": {"min_ratio": 1.0},
-  "baseline_run": "",
-  "_comment": "Заглушка: 1.0 не прощает ни одного промаха. Порог outcome и tool выставляется от baseline облачного провайдера (шаг 2): сначала прогон на облаке, затем его доли с запасом в один сценарий, а в baseline_run имя этого прогона."
+  "outcome_pass": {
+    "min_ratio": 1.0,
+    "note": "baseline 11/11 — идеал облака; сдвигать порог нельзя: 10/11 = доля исправной локали"
+  },
+  "tool_hit_rate": {
+    "min_ratio": 1.0,
+    "note": "baseline 1.0 — все ожидаемые инструменты"
+  },
+  "schema_validity": {
+    "min_ratio": 1.0
+  },
+  "refusal_accuracy": {
+    "min_ratio": 1.0
+  },
+  "baseline_run": "runs/2026-12-05_2018_baseline-cloud-final",
+  "_comment": "Пороги от облачного baseline: три прогона deepseek-flash дали 11/11 (outcome_pass, tool_hit_rate, schema_validity, refusal_accuracy = 1.0). Пороги — доля baseline; schema и refusal жёсткие 1.0 по правилу шага. Ноль допуска показателен: локаль Qwen3-4B Q4 стабильно даёт 10/11 (multi_explain_charge), т.е. краснеет там, где облако зелёное. baseline_run — каталог baseline-прогона с манифестом и метриками."
 }

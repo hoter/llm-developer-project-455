@@ -1,0 +1,23 @@
+{
+  "date": "2026-12-05T19:59:36",
+  "git_rev": "00c9e7c",
+  "battery_version": "50871dc4fd96",
+  "provider": {
+    "name": "local",
+    "model": "qwen3-4b"
+  },
+  "inference": {
+    "temperature": 0.1,
+    "seed": null,
+    "guided": false,
+    "provider_order": [
+      "local",
+      "cloud"
+    ],
+    "routing_mode": "off"
+  },
+  "model_version": "",
+  "label": "local-q4-r2",
+  "notes": "",
+  "run": "2026-12-05_1959_local-q4-r2"
+}

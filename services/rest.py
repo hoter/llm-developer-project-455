@@ -110,11 +110,21 @@ async def tickets_create(request: Request) -> JSONResponse:
 
 
 async def admin_reset(request: Request) -> JSONResponse:
-    """POST /mock/admin/reset — вернуть демо-данные в исходное состояние."""
+    """POST /mock/admin/reset — вернуть демо-данные в исходное состояние.
+
+    Сид пересоздаёт доменные и контурные таблицы, но llm_calls — журнал
+    модельного слоя: он не чистится, а reset оставляет в ответе отметку
+    `llm_calls_after` — id самого свежего вызова на момент сброса. Метрики
+    прогона, обходящие таблицы по trace_id, так отличают вызовы своего
+    хода от вызовов прошлых прогонов.
+    """
+    from core import db
     from core import seed as seed_mod
 
+    row = db.fetchone("select coalesce(max(id), 0) as n from llm_calls")
+    after = int(row["n"]) if row else 0
     stats = seed_mod.seed()
-    return JSONResponse({"ok": True, **stats})
+    return JSONResponse({"ok": True, **stats, "llm_calls_after": after})
 
 
 async def admin_fixtures(request: Request) -> JSONResponse:
@@ -130,6 +140,19 @@ async def admin_fixtures(request: Request) -> JSONResponse:
         return JSONResponse({"error": "sub_required"}, status_code=400)
     applied = store.apply_fixtures(sub, body)
     return JSONResponse({"ok": True, "applied": applied})
+
+
+async def admin_audit(request: Request) -> JSONResponse:
+    """POST /mock/admin/audit {"sub"} — исполненные действия субъекта.
+
+    Проверка дубля исполнения: повтор с тем же идемпотентным ключом не
+    создаёт второй записи, и модель-агент этого не видит в read-данных.
+    """
+    body = await request.json()
+    sub = body.get("sub", "")
+    if not sub:
+        return JSONResponse({"error": "sub_required"}, status_code=400)
+    return JSONResponse({"sub": sub, "actions": store.admin_audit_actions(sub)})
 
 
 async def admin_counts(request: Request) -> JSONResponse:
@@ -152,5 +175,6 @@ def mock_routes() -> list[Route]:
         Route("/mock/tickets/create", tickets_create, methods=["POST"]),
         Route("/mock/admin/reset", admin_reset, methods=["POST"]),
         Route("/mock/admin/fixtures", admin_fixtures, methods=["POST"]),
+        Route("/mock/admin/audit", admin_audit, methods=["POST"]),
         Route("/mock/admin/counts", admin_counts, methods=["GET"]),
     ]

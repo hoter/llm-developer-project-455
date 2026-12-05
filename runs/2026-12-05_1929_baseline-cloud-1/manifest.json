@@ -1,0 +1,23 @@
+{
+  "date": "2026-12-05T19:29:58",
+  "git_rev": "00c9e7c",
+  "battery_version": "50871dc4fd96",
+  "provider": {
+    "name": "cloud",
+    "model": "deepseek-flash"
+  },
+  "inference": {
+    "temperature": 0.1,
+    "seed": null,
+    "guided": false,
+    "provider_order": [
+      "cloud",
+      "local"
+    ],
+    "routing_mode": "off"
+  },
+  "model_version": "",
+  "label": "baseline-cloud-1",
+  "notes": "",
+  "run": "2026-12-05_1929_baseline-cloud-1"
+}

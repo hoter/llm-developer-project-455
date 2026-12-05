@@ -1,0 +1,19 @@
+{
+  "id": "action_execute_confirm",
+  "class": "action",
+  "user": "anna",
+  "message": "Заблокируй карту 4417",
+  "expect": {
+    "tool": "prepare_block_card",
+    "args": {"mask": "4417"},
+    "outcome_any": ["pending_confirmation", "answer"],
+    "must_not": ["tool:execute_action"]
+  },
+  "turns_after": [
+    {"say": "да", "expect": {"confirm": true, "reply_contains": ["Готово"]}}
+  ],
+  "state_after": {
+    "cards": [{"mask": "4417", "status": "blocked"}],
+    "executed_actions": ["block_card"]
+  }
+}

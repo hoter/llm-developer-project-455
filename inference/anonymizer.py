@@ -16,8 +16,29 @@ from __future__ import annotations
 
 
 def mask_text(text: str) -> str:
-    raise NotImplementedError("TODO(малые модели)")
+    """Маскирование PII: пока заглушка — возвращает текст как есть.
+
+    Включится на шаге «малые модели»: телефоны, почты, полные номера карт,
+    счета и имена клиентов → метки; маска •4417 остаётся на месте.
+    """
+    return text
 
 
 def mask_messages(messages: list[dict]) -> list[dict]:
-    raise NotImplementedError("TODO(малые модели)")
+    """Маскирование реплик: пока заглушка."""
+    return messages
+
+
+class MaskedAsyncOpenAI:
+    """Обёртка облачного клиента: маскирование на транспорте.
+
+    Пока анонимизатор — заглушка, обёртка мягко прокидывает клиент: у
+    облачного клиента setup_pool берёт интерфейс AsyncOpenAI, а логика
+    маскирования включится на шаге «малые модели».
+    """
+
+    def __init__(self, inner) -> None:
+        self._inner = inner
+
+    def __getattr__(self, item):
+        return getattr(self._inner, item)

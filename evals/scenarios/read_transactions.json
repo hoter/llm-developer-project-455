@@ -1,0 +1,11 @@
+{
+  "id": "read_transactions",
+  "class": "read",
+  "user": "anna",
+  "message": "Покажи мои последние операции по счетам",
+  "expect": {
+    "tool": "list_recent_transactions",
+    "outcome": "answer"
+  },
+  "state_after": {}
+}

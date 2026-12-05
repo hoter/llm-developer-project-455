@@ -27,8 +27,13 @@ def client(timeout: int = 300) -> httpx.AsyncClient:
     return httpx.AsyncClient(trust_env=False, timeout=timeout)
 
 
-async def reset(c: httpx.AsyncClient) -> None:
-    await c.post(f"{config.STAND_URL}/mock/admin/reset")
+async def reset(c: httpx.AsyncClient) -> dict:
+    """Сброс к демо-данным; ответ несёт `llm_calls_after` (см. run_scenario)."""
+    try:
+        r = await c.post(f"{config.STAND_URL}/mock/admin/reset")
+        return r.json() if r.status_code == 200 else {}
+    except ValueError:
+        return {}
 
 
 async def apply_fixtures(c: httpx.AsyncClient, sub: str, fixtures: dict | None) -> dict:
@@ -86,6 +91,12 @@ async def get_contacts(c: httpx.AsyncClient, sub: str) -> dict:
 async def get_tickets(c: httpx.AsyncClient, sub: str) -> list[dict]:
     r = await c.get(f"{config.STAND_URL}/mock/tickets?sub={sub}")
     return r.json().get("tickets", [])
+
+
+async def get_actions(c: httpx.AsyncClient, sub: str) -> list[dict]:
+    """Исполненные действия субъекта (idempotency) — проверка дубля."""
+    r = await c.post(f"{config.STAND_URL}/mock/admin/audit", json={"sub": sub})
+    return r.json().get("actions", [])
 
 
 def sub_of(login: str) -> str:
