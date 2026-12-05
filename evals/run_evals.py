@@ -424,7 +424,7 @@ def write_run(results: list[dict], scenarios: list[dict], label: str, notes: str
         "provider": provider.describe() if provider else {},
         "inference": {
             "temperature": rl.config.LLM_TEMPERATURE,
-            "seed": None,
+            "seed": _int_or_none(os.environ.get("LLM_SEED")),
             "guided": False,
             "provider_order": [p.name for p in PROVIDERS],
             "routing_mode": os.environ.get("ROUTING_MODE", "off"),
@@ -483,6 +483,13 @@ def write_run(results: list[dict], scenarios: list[dict], label: str, notes: str
         shutil.rmtree(last_link)
     shutil.copytree(run_dir, last_link)
     return run_dir
+
+
+def _int_or_none(value: str | None) -> int | None:
+    try:
+        return int(value) if value not in (None, "") else None
+    except ValueError:
+        return None
 
 
 def _unchanged_since_last_run() -> bool:

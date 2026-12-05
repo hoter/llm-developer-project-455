@@ -1,6 +1,6 @@
 {
-  "date": "2026-12-05T20:18:44",
-  "git_rev": "00c9e7c",
+  "date": "2026-12-05T20:49:16",
+  "git_rev": "6208979",
   "battery_version": "50871dc4fd96",
   "provider": {
     "name": "cloud",
@@ -8,7 +8,7 @@
   },
   "inference": {
     "temperature": 0.1,
-    "seed": null,
+    "seed": 17,
     "guided": false,
     "provider_order": [
       "cloud",
@@ -17,7 +17,7 @@
     "routing_mode": "off"
   },
   "model_version": "",
-  "label": "baseline-cloud-final",
+  "label": "baseline-cloud-seed17",
   "notes": "",
-  "run": "2026-12-05_2018_baseline-cloud-final"
+  "run": "2026-12-05_2049_baseline-cloud-seed17"
 }

@@ -355,12 +355,16 @@ class _CompletionsProxy:
             kwargs["max_tokens"] = body["max_tokens"]
         body.pop("max_tokens", None)
         kwargs.pop("store", None)  # chat/completions такого поля не знает
+        seed = _int_env("LLM_SEED", 0)
+        if seed and isinstance(kwargs.get("seed"), Omit):
+            kwargs["seed"] = seed
         return await self._completions.create(*args, extra_body=body, **kwargs)
 
 
 def _proxied(provider: Provider) -> Any:
     extra = _extra_body(provider.name)
-    if not extra:
+    seed = _int_env("LLM_SEED", 0)
+    if not extra and not seed:
         return provider.client
     return ChatCompletionsProxy(provider.client, extra)
 

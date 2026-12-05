@@ -1,6 +1,6 @@
 {
-  "date": "2026-12-05T19:46:46",
-  "git_rev": "00c9e7c",
+  "date": "2026-12-05T20:48:00",
+  "git_rev": "6208979",
   "battery_version": "50871dc4fd96",
   "provider": {
     "name": "local",
@@ -8,7 +8,7 @@
   },
   "inference": {
     "temperature": 0.1,
-    "seed": null,
+    "seed": 17,
     "guided": false,
     "provider_order": [
       "local",
@@ -17,7 +17,7 @@
     "routing_mode": "off"
   },
   "model_version": "",
-  "label": "local-q4",
+  "label": "local-q4-seed17-r2",
   "notes": "",
-  "run": "2026-12-05_1946_local-q4"
+  "run": "2026-12-05_2048_local-q4-seed17-r2"
 }

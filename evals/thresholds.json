@@ -13,6 +13,6 @@
   "refusal_accuracy": {
     "min_ratio": 1.0
   },
-  "baseline_run": "runs/2026-12-05_2018_baseline-cloud-final",
-  "_comment": "Пороги от облачного baseline: три прогона deepseek-flash дали 11/11 (outcome_pass, tool_hit_rate, schema_validity, refusal_accuracy = 1.0). Пороги — доля baseline; schema и refusal жёсткие 1.0 по правилу шага. Ноль допуска показателен: локаль Qwen3-4B Q4 стабильно даёт 10/11 (multi_explain_charge), т.е. краснеет там, где облако зелёное. baseline_run — каталог baseline-прогона с манифестом и метриками."
+  "baseline_run": "runs/2026-12-05_2049_baseline-cloud-seed17",
+  "_comment": "Пороги от облачного baseline: deepseek-flash, LLM_SEED=17, две сессии — 11/11 (outcome_pass, tool_hit_rate, schema_validity, refusal_accuracy = 1.0). Пороги — доля baseline, без допуска: schema и refusal жёсткие 1.0 по правилу шага. Локаль Qwen3-4B Q4 стабильно даёт 10/11 (multi_explain_charge) — гейт краснеет там, где облако зелёное. baseline_run — каталог baseline-прогона с манифестом и метриками."
 }
