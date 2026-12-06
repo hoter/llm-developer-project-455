@@ -43,19 +43,21 @@ def find_transactions(
     amount_min: float | None = None,
     amount_max: float | None = None,
     direction: str = "",
+    order: str = "",
 ) -> dict:
     """Найти операции по фильтрам (все опциональны, кроме прав по токену).
 
     period — месяц «YYYY-MM» (например 2026-09); category — категория
     (Продукты, Комиссии, Подписки, Переводы…); merchant — магазин или
     получатель; amount_min/amount_max — границы суммы; direction — in
-    (поступления) или out (списания). «Все», пустая строка и «любая» —
-    «без фильтра»: малая модель честно уточняет «все операции», не
-    рискуя получить пустую выдачу.
+    (поступления) или out (списания); order — «oldest» (самые старые
+    сначала) или «newest» (по умолчанию, самые свежие). «Все», пустая
+    строка и «любая» — «без фильтра»: малая модель честно уточняет «все
+    операции», не рискуя получить пустую выдачу.
     """
     sub = _subject()
     rows = store.find_transactions(sub, **_filters(period, category, merchant, amount_min,
-                                                   amount_max, direction))
+                                                   amount_max, direction, order))
     return {"client_id": sub, "transactions": rows, "count": len(rows)}
 
 
@@ -63,7 +65,7 @@ _NO_FILTER = {"", "all", "any", "любой", "любая", "любые", "вс�
 
 
 def _filters(period: str, category: str, merchant: str, amount_min, amount_max,
-             direction: str) -> dict:
+             direction: str, order: str) -> dict:
     """Аргументы модели → магазинные фильтры: текстовый «все» = без фильтра.
 
     Суммы у малой модели приходят «широкой рамкой» (0 и 1e9) — это тоже
@@ -85,9 +87,11 @@ def _filters(period: str, category: str, merchant: str, amount_min, amount_max,
         return value
 
     kind = (direction or "").strip().lower()
+    kind_order = (order or "").strip().lower()
     return {
         "period": clean(period),
         "category": clean(category),
+        "order": kind_order if kind_order in ("oldest", "newest") else None,
         "merchant": clean(merchant),
         "amount_min": bound(amount_min, upper=False),
         "amount_max": bound(amount_max, upper=True),

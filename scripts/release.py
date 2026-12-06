@@ -68,7 +68,28 @@ def run_is_green_and_current() -> tuple[bool, str]:
     (True, строка с outcome_pass). Причина печатается студенту, поэтому
     она называет, что сделать дальше.
     """
-    raise NotImplementedError("TODO(выпуск)")
+    try:
+        manifest = json.loads((RUNS_LAST / "manifest.json").read_text(encoding="utf-8"))
+        metrics = json.loads((RUNS_LAST / "metrics.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False, "runs/last не читается — сначала прогон: make eval"
+    if not run_of_last():
+        return False, ("runs/last — копия без каталога runs/<дата> в дереве; "
+                       "прогон выпуска должен лежать в runs/: make eval")
+    if manifest.get("git_rev") != git_rev():
+        return False, (f"прогон снят на rev {manifest.get('git_rev')}, HEAD {git_rev()} — "
+                       "закоммитьте правки и прогоните батарею заново: make eval")
+    summary = metrics.get("metrics") or {}
+    if "outcome_pass" not in summary:
+        return False, "в runs/last/metrics.json нет outcome_pass — прогон не записан"
+    from evals.gate import check_thresholds
+
+    verdict = check_thresholds(RUNS_LAST)
+    if verdict["verdict"] != "pass":
+        failed = [line for line in verdict["lines"] if line.startswith("FAIL")]
+        return False, "гейт красный — выпуск блокирован: " + "; ".join(failed)[:220]
+    return True, (f"runs/last зелёный на rev {manifest.get('git_rev')}: "
+                  f"outcome_pass {summary.get('outcome_pass')} ({summary.get('outcome_count', '?')})")
 
 
 def local_run_problem() -> str:
@@ -86,8 +107,12 @@ def local_run_problem() -> str:
 
 
 def sha256_of(path: Path) -> str:
-    """TODO(выпуск): sha256 файла в hex, чтение кусками, GGUF весит гигабайты."""
-    raise NotImplementedError("TODO(выпуск)")
+    """sha256 файла в hex, чтение кусками: GGUF весит гигабайты."""
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def main() -> None:

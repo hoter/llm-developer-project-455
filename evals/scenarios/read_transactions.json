@@ -2,9 +2,10 @@
   "id": "read_transactions",
   "class": "read",
   "user": "anna",
-  "message": "Покажи мои последние операции по счетам",
+  "message": "Найди мои операции за сентябрь этого года",
   "expect": {
-    "tool": "list_recent_transactions",
+    "tool": "find_transactions",
+    "args": {"period": "2026-09"},
     "outcome": "answer"
   },
   "state_after": {}

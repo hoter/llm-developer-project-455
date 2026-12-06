@@ -192,11 +192,13 @@ def find_transactions(
     sub: str, *, period: str | None = None, category: str | None = None,
     merchant: str | None = None, amount_min: float | None = None,
     amount_max: float | None = None, direction: str | None = None, limit: int = 20,
+    order: str | None = None,
 ) -> list[dict]:
     """Поиск операций по фильтрам; все условия опциональны, кроме субъекта.
 
     Фильтры мягкие: категория и магазин ищутся по подстроке без учёта
-    регистра, период — префиксом («2026-09» ловит весь месяц).
+    регистра, период — префиксом («2026-09» ловит весь месяц). Порядок —
+    либо «oldest» (самые старые сначала), либо «newest» (по умолчанию).
     """
     where, params = ["sub = %s"], [sub]
     if period:
@@ -218,10 +220,11 @@ def find_transactions(
         where.append("direction = %s")
         params.append(direction)
     params.append(limit)
+    order = "ASC" if str(order or "").lower() == "oldest" else "DESC"
     return db.fetchall(
         "SELECT txn_id, to_char(ts, 'YYYY-MM-DD HH24:MI') AS ts, amount, direction,"
         " merchant, category, description, status"
-        " FROM transactions WHERE " + " AND ".join(where) + " ORDER BY ts DESC LIMIT %s",
+        f" FROM transactions WHERE " + " AND ".join(where) + f" ORDER BY ts {order} LIMIT %s",
         tuple(params),
     )
 

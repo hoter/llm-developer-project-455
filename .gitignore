@@ -13,3 +13,6 @@ data/finetune/capture/
 data/finetune/_collected.jsonl
 data/finetune/_generated.jsonl
 data/finetune/sharegpt.json
+
+# логи сервисов, поднятых scripts/dev_up.py
+runs/dev/
