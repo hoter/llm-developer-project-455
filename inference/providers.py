@@ -263,7 +263,14 @@ def _first_live() -> Provider | None:
 
 
 def _fallback_chain(trace_id: str) -> list[Provider]:
-    """Sticky-провайдер хода первым, остальные — по порядку пула."""
+    """Sticky-провайдер хода первым, остальные — по порядку пула.
+
+    Ход, который исполнил локальный агент, остаётся локальным до конца:
+    иначе данные агента уходили в облако на редактора. Ход, где локаль
+    не отвечала (планировщик упал в облако), а исполнил локальный агент,
+    переезжает на локаль и после него; обратное (облако → локаль) —
+    только по router, поэтому облако не подменяется локалью посреди хода.
+    """
     preferred = _named(TRACE_PROVIDERS.get(trace_id, "")) if trace_id else None
     chain = [preferred] if preferred else []
     if trace_id and preferred is None:  # ход не закреплён: закрепляем при первом вызове
@@ -449,5 +456,12 @@ async def run(agent, run_input, *, trace_id: str = "", agent_id: str = "") -> tu
             continue
         if trace_id:
             TRACE_PROVIDERS[trace_id] = provider.name
+        name = str(agent_id or "")
+        if provider.name == "local" and name and "планировщик" not in name:
+            # локаль исполнила содержательный шаг: редактор и дальше — на
+            # локали, чтобы данные клиента не уходили в облако посреди хода
+            current = _named(TRACE_PROVIDERS.get(trace_id, "")) if trace_id else None
+            if trace_id and current is not None and current.name != "local" and current.live():
+                TRACE_PROVIDERS[trace_id] = "local"
         return result, provider
     raise RuntimeError("пул провайдеров исчерпан: " + "; ".join(errors or ["нет живых провайдеров"]))

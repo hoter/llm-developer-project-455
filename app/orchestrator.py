@@ -130,6 +130,7 @@ async def run_turn(session: Session, message: str, emit: Emit) -> None:
         if await _handle_card(session, card, message, emit):
             return
 
+    runs: list[dict] | None = None
     try:
         # 2) план → агенты → редактор: любое падение модели — деградация,
         # не ошибка хода (исчерпан пул провайдеров и т.п.)
@@ -177,7 +178,7 @@ async def run_turn(session: Session, message: str, emit: Emit) -> None:
     except Exception as e:  # noqa: BLE001 — пул провайдеров исчерпан: деградация, не ошибка
         from inference.providers import ModelOutputError
 
-        if runs and isinstance(e, ModelOutputError):
+        if runs is not None and isinstance(e, ModelOutputError):
             # доклад агентов есть, а редактор упёрся в потолок: ход не теряем
             # и не уходим в деградацию — доклады уже содержат ответ
             reply_text, sources = _fallback_reply(runs, e)

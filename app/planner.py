@@ -317,7 +317,7 @@ def _plan_turns() -> int:
 async def _plan(planner, run_input, trace_id: str):
     from app.llm import run_logged
 
-    return await run_logged(planner, run_input, trace_id=trace_id, max_turns=_plan_turns())
+    return await run_logged(planner, run_input, trace_id=trace_id)
 
 
 async def next_plan(planner, history: list, message: str, trace_id: str = ""):
