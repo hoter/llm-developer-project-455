@@ -723,6 +723,27 @@ async def group_10_small_models() -> None:
     check("10", "pii_no_leaks", leaked == 0, f"утечек: {leaked}")
     check("10", "pii_keeps_text", lost == 0, f"искажено: {lost}")
 
+    # полнота и точность числами: эта пара строк идёт в --notes версии
+    recall = sum(1 for c in cases if not any(s in mask_text(c["text"]) for s in c["must_mask"]))
+    precision = sum(1 for c in cases
+                    if not any(s not in mask_text(c["text"]) for s in c.get("must_keep", [])))
+    print(f"   маскирование: полнота {recall}/{len(cases)}, точность {precision}/{len(cases)}")
+
+    # обёртка стоит на облачном клиенте пула, когда ANONYMIZE_CLOUD включён
+    import os
+
+    from inference import anonymizer
+    from inference.providers import PROVIDERS
+
+    cloud = next((p for p in PROVIDERS if p.name == "cloud"), None)
+    if cloud is None:
+        check("10", "pii_cloud_wrapped", True, "облако не в пуле")
+    else:
+        on = os.environ.get("ANONYMIZE_CLOUD", "1") not in ("0", "", "false", "False")
+        wrapped = isinstance(cloud.client, anonymizer.MaskedAsyncOpenAI)
+        check("10", "pii_cloud_wrapped", wrapped == on,
+              f"ANONYMIZE_CLOUD={os.environ.get('ANONYMIZE_CLOUD', '1')}, обёртка={wrapped}")
+
 
 async def group_11_degrade() -> None:
     """Гибрид: режимы деградации на фейковых провайдерах, тексты честные."""

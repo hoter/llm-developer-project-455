@@ -301,7 +301,8 @@ def route_turn(trace_id: str, message: str) -> str:
     Таблица «трек → провайдер» — в inference.router (шаг малых моделей):
     здесь только закрепление по решению классификатора.
     """
-    mode = os.environ.get("ROUTING_MODE", "off").lower()
+    mode = os.environ.get("ROUTING_MODE") or _file_env("ROUTING_MODE", "off")
+    mode = mode.strip().lower()
     if mode in ("", "off") or not PROVIDERS:
         return ""
     try:
@@ -316,6 +317,16 @@ def route_turn(trace_id: str, message: str) -> str:
         return ""
     TRACE_PROVIDERS[trace_id] = provider.name
     return track
+
+
+def _file_env(key: str, default: str = "") -> str:
+    """Значение из .env: uvicorn с --env-file не кладёт .env в окружение."""
+    try:
+        from core import config
+
+        return str(getattr(config, "env_file", {}).get(key, "") or default)
+    except Exception:  # noqa: BLE001 — без config остаётся os.environ
+        return default
 
 
 def version_of(provider: Provider) -> str:

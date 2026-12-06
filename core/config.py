@@ -9,15 +9,19 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from dotenv import load_dotenv
+from dotenv import dotenv_values, load_dotenv
 
 ROOT = Path(__file__).resolve().parent.parent
+
+
+env_file: dict[str, str] = {}  # значения .env: uvicorn с --env-file не кладёт их в os.environ
 
 
 def _load_env() -> None:
     for candidate in (ROOT / ".env",):
         if candidate.exists():
             load_dotenv(candidate)
+            env_file.update(dotenv_values(candidate) or {})
             break
 
 
