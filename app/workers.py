@@ -124,9 +124,10 @@ ACTIONS_NO_WRITE_PROMPT = """\
 
 - Вопросы о картах и лимитах — вызови get_my_cards и get_card_limits
   и доложи факты.
-- Просьба что-то изменить — не выдумывай инструментов: доложи, что
-  изменения для этого аккаунта недоступны в чате, и предложи обратиться
-  к оператору поддержки.
+- Просьба что-то изменить — одна спокойная фраза о том, что изменения
+  через чат для этих карт недоступны, и предложение обратиться к
+  оператору поддержки. Покажи требующиеся данные (карту, лимиты), если
+  уже вызвал инструменты.
 """
 
 TICKETS_PROMPT = """\
@@ -145,20 +146,54 @@ PROMPTS = {
 
 READ_DEFAULT = ("data", "ops", "kb")
 
+# Задача шага в плане → какой инструмент ей нужен. Слишком узкий набор на
+# малой модели превращается в выбор не того инструмента; слишком широкий —
+# в размышление о чужом. Подсказка берёт по одному, а вопрос «почему
+# списание» — оба инструмента ops, как просит рабочий промпт.
+TASK_HINTS: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
+    (("почему", "комисс"), ("find_transactions", "list_commission_rules")),
+    (("операц", "трат", "истори", "списан", "покупк"), ("find_transactions", "get_transaction")),
+    (("лимит", "контакт", "телефон", "почт"), ("get_card_limits", "get_my_cards")),
+    (("карт",), ("get_my_cards", "get_card_limits")),
+    (("баланс", "счет", "счёт", "общ", "вклад"), ("get_my_overview", "get_my_cards")),
+    (("услови", "правил", "последств", "тариф"), ("search_kb",)),
+    (("позов", "оператор", "обращ", "жалоб"), ("create_ticket",)),
+)
+# сколько инструментов домена показывать, когда подсказка не сработала
+MAX_DOMAIN_TOOLS = 2
 
-def build_workers(session: Session, agent_ids: tuple[str, ...] = READ_DEFAULT) -> dict:
+
+def tools_for_task(agent_id: str, task: str) -> list[str]:
+    """Узкий набор инструментов агента под задачу шага плана."""
+    domain = list((CATALOG.get(agent_id) or {}).get("tools") or [])
+    if agent_id in ACTION_AGENTS:
+        return domain
+    lowered = (task or "").lower()
+    for needles, picks in TASK_HINTS:
+        if any(needle in lowered for needle in needles):
+            narrowed = [name for name in picks if name in domain]
+            if narrowed:
+                return narrowed
+    return domain[:MAX_DOMAIN_TOOLS]
+
+
+def build_workers(session: Session, agent_ids: tuple[str, ...] = READ_DEFAULT,
+                  tasks: dict[str, str] | None = None) -> dict:
     """Собрать доменных агентов сессии из перечисленных id.
 
     В набор каждого агента попадают только инструменты его домена
     (из MCP-пула сессии, уже с JWT-соединениями) — allowlist на уровне
-    сборки агента.
+    сборки агента. tasks — задача плана по агенту: из неё берётся узкий
+    набор инструментов (tools_for_task), если агент её знает.
     """
+    tasks = tasks or {}
     workers = {}
     for agent_id in agent_ids:
         spec = CATALOG.get(agent_id)
         if spec is None:
             continue
-        tools = wrap_tools(session, spec["tools"])
+        names = tools_for_task(agent_id, tasks.get(agent_id, ""))
+        tools = wrap_tools(session, names)
         prompt = PROMPTS[agent_id]
         if agent_id == "actions" and "prepare_block_card" not in {t.name for t in tools}:
             prompt = ACTIONS_NO_WRITE_PROMPT  # барьер 1 убрал prepare — агент это знает

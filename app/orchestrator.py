@@ -27,6 +27,48 @@ REFUSAL_GUARDRAIL_DOWN_ACTION = (
     "Действия временно недоступны с моей стороны: не работает проверка безопасности. "
     "Могу ответить на вопросы по вашим счетам и картам или позвать оператора."
 )
+# фантомное «да»: модель заявила, что действие исполнено, хотя исполнения
+# не было. Карточку показываем, но клиент видит, что исполнения ещё нет.
+PHANTOM_NOTICE = (
+    "Важно: действие ещё не исполнено — изменения вступят в силу только после "
+    "вашего подтверждения. Если карточка не пришла, попросите операцию заново."
+)
+# глаголы-заявления об исполнении (прошедшее время) для поиска фантомов
+PHANTOM_CLAIMS = (
+    "заблокирован", "заблокировал", "повышен", "повысил", "установлен", "изменил",
+    "изменен", "выполнен", "обновлен", "выполнил", "произведен",
+)
+
+
+def _phantom_markers(text: str, *, had_card: bool) -> list[str]:
+    """Заявления об исполнении без карточки = фантомное «да».
+
+    had_card — в ходе не было карточки (иначе заявление относится к
+    подготовленной операции, и текст вправе её описывать).
+    """
+    if had_card:
+        return []
+    lowered = (text or "").lower()
+    return [word for word in PHANTOM_CLAIMS if word in lowered]
+
+
+def _mark_phantom(session, plan, runs: list[dict]) -> None:
+    """Пометить фантом по докладам агентов: prepare_ не было, а действие заявлено."""
+    called = {call.get("tool") for run in runs for call in run.get("tools", [])}
+    if any(str(name or "").startswith("prepare_") for name in called):
+        return
+    if not any(step.agent in ("actions", "tickets") for step in plan.steps):
+        return
+    if cards.active(session) is not None:
+        return
+    phantom = [word for run in runs for word in _phantom_markers(run.get("report", ""), had_card=False)]
+    if phantom:
+        cards.mark_phantom(session, list(dict.fromkeys(phantom)))
+
+
+def _phantom_of(session) -> list[str]:
+    card = cards.active(session)
+    return list(getattr(card, "phantom", []) or []) if card is not None else []
 
 
 def _sources_of(runs: list[dict]) -> list[str]:
@@ -85,13 +127,21 @@ async def run_turn(session: Session, message: str, emit: Emit) -> None:
         runs = []
         card_before = cards.active(session)
         if plan.steps:
-            workers = build_workers(session, agent_ids=tuple(dict.fromkeys(s.agent for s in plan.steps)))
+            workers = build_workers(
+                session,
+                agent_ids=tuple(dict.fromkeys(s.agent for s in plan.steps)),
+                tasks={s.agent: s.task for s in plan.steps},
+            )
             for step in plan.steps:
                 run = await run_agent(workers[step.agent], step.task, trace_id=session.trace_id)
                 runs.append({"agent": step.agent, "task": step.task, **run})
                 fresh = cards.active(session)
                 if fresh is not None and (card_before is None or fresh.pending_id != card_before.pending_id):
                     break  # карточка создана — ход завершаем: ждём подтверждение
+        if plan.steps:
+            # фантомное «да»: агент не вызвал prepare_, а ответ утверждает
+            # «заблокировал/поднял» — это заявление об исполнении без карточки
+            _mark_phantom(session, plan, runs)
 
         editor = build_editor(session)
         editor_run = await run_agent(editor, editor_task(message, runs), trace_id=session.trace_id)
@@ -99,6 +149,30 @@ async def run_turn(session: Session, message: str, emit: Emit) -> None:
     except Exception as e:  # noqa: BLE001 — пул провайдеров исчерпан: деградация, не ошибка
         await _degrade_turn(session, message, emit, repr(e)[:160])
         return
+
+    # 3) фантомное «да» в тексте ответа: действие заявлено без карточки —
+    # клиент обязан видеть, что ничего не исполнено, а фантом уходит в аудит
+    # (после подготовки операции заявление об исполнении — описание карточки,
+    # а не фантом: карточку подтверждает человек)
+    if not _phantom_of(session):
+        card_now = cards.active(session)
+        genuine = card_now is not None and not getattr(card_now, "phantom", None)
+        phantom = _phantom_markers(reply_text, had_card=genuine)
+        if phantom:
+            cards.mark_phantom(session, phantom)
+    phantom = _phantom_of(session)
+    if phantom:
+        audit.append(session.user.sub, "phantom", "phantom_claim",
+                     trace_id=session.trace_id, session_id=session.session_id,
+                     detail="; ".join(phantom)[:200])
+        if cards.active(session) is not None:
+            reply_text = reply_text + "\n\n" + PHANTOM_NOTICE
+        else:
+            reply_text = (
+                "Действие пока не исполнено: я не подготовил подтверждение.\n\n"
+                + reply_text
+                + "\n\nПовторите просьбу — или позовите оператора, если нужно."
+            )
 
     # 2) выход guardrail: ответ и карточка проверяются до показа
     fresh = cards.active(session)
@@ -168,8 +242,31 @@ async def _degrade_turn(session: Session, message: str, emit: Emit, error: str) 
     await emit({"type": "reply", "text": text, "sources": []})
 
 
+RETRY_PHRASES = ("заново", "повтори", "ещё раз", "еще раз", "не исполн", "не сработал", "повторю")
+
+
+def _clear_phantom_on_retry(session: Session, card, message: str):
+    """Фантомная карточка + просьба повторить операцию: согласуем заново.
+
+    Карточка осталась от хода, где модель заявила «исполнено», а контур лишь
+    готовил операцию. «Да» по такой карточке исполнит ранее подготовленное,
+    что клиент не просил; «сделайте заново»/«не исполнено» — сигнал, что
+    ход должен пройти через план заново.
+    """
+    if card is None or not getattr(card, "phantom", None):
+        return card
+    lowered = (message or "").lower()
+    if not any(phrase in lowered for phrase in RETRY_PHRASES):
+        return card
+    cards.settle(session, card, "replaced")
+    return None
+
+
 async def _handle_card(session: Session, card, message: str, emit: Emit) -> bool:
     """«Да — что да?»: классифицирует код; True — ход обслуживан без LLM."""
+    card = _clear_phantom_on_retry(session, card, message)
+    if card is None:
+        return False  # фантом снят: ход идёт обычным путём через план
     answer = cards.classify_answer(message)
     if answer == "yes":
         await emit({"type": "plan", "agents": [f"исполнение подтверждённого: {card.action}"], "dropped": []})
@@ -292,7 +389,7 @@ async def _plan_of(session: Session, message: str, emit: Emit):
     raw_plan, session.thread = await planner.next_plan(
         session.planner, session.thread, message, trace_id=session.trace_id
     )
-    plan, dropped = planner.gate(raw_plan)
+    plan, dropped = planner.gate(raw_plan, message)
 
     agents = [f"{s.agent}: {s.task}" for s in plan.steps]
     for reason in dropped:

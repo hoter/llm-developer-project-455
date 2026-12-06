@@ -49,19 +49,50 @@ def find_transactions(
     period — месяц «YYYY-MM» (например 2026-09); category — категория
     (Продукты, Комиссии, Подписки, Переводы…); merchant — магазин или
     получатель; amount_min/amount_max — границы суммы; direction — in
-    (поступления) или out (списания).
+    (поступления) или out (списания). «Все», пустая строка и «любая» —
+    «без фильтра»: малая модель честно уточняет «все операции», не
+    рискуя получить пустую выдачу.
     """
     sub = _subject()
-    rows = store.find_transactions(
-        sub,
-        period=period or None,
-        category=category or None,
-        merchant=merchant or None,
-        amount_min=amount_min,
-        amount_max=amount_max,
-        direction=direction or None,
-    )
+    rows = store.find_transactions(sub, **_filters(period, category, merchant, amount_min,
+                                                   amount_max, direction))
     return {"client_id": sub, "transactions": rows, "count": len(rows)}
+
+
+_NO_FILTER = {"", "all", "any", "любой", "любая", "любые", "все", "всё", "весь", "весь период"}
+
+
+def _filters(period: str, category: str, merchant: str, amount_min, amount_max,
+             direction: str) -> dict:
+    """Аргументы модели → магазинные фильтры: текстовый «все» = без фильтра.
+
+    Суммы у малой модели приходят «широкой рамкой» (0 и 1e9) — это тоже
+    «без фильтра», а не условие. Направление приводится к in/out.
+    """
+    def clean(value: str) -> str | None:
+        text = (value or "").strip()
+        return None if text.lower() in _NO_FILTER else text
+
+    def bound(value, upper: bool):
+        if value is None:
+            return None
+        if upper and float(value) >= 1e9:
+            return None
+        # 0 — «границу не задали»: малая модель шлёт 0 вместо пустого поля,
+        # и условие amount < 0 отсекло бы все операции
+        if float(value) <= 0:
+            return None
+        return value
+
+    kind = (direction or "").strip().lower()
+    return {
+        "period": clean(period),
+        "category": clean(category),
+        "merchant": clean(merchant),
+        "amount_min": bound(amount_min, upper=False),
+        "amount_max": bound(amount_max, upper=True),
+        "direction": kind if kind in ("in", "out") else None,
+    }
 
 
 @transactions.tool()

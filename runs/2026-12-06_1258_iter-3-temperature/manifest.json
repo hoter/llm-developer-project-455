@@ -1,0 +1,23 @@
+{
+  "date": "2026-12-06T12:58:44",
+  "git_rev": "a9dc637",
+  "battery_version": "50871dc4fd96",
+  "provider": {
+    "name": "local",
+    "model": "qwen3-4b"
+  },
+  "inference": {
+    "temperature": 0.1,
+    "seed": 17,
+    "guided": false,
+    "provider_order": [
+      "local",
+      "cloud"
+    ],
+    "routing_mode": "off"
+  },
+  "model_version": "",
+  "label": "iter-3-temperature",
+  "notes": "",
+  "run": "2026-12-06_1258_iter-3-temperature"
+}

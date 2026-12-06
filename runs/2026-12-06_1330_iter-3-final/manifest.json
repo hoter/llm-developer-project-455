@@ -1,7 +1,7 @@
 {
-  "date": "2026-12-05T22:38:35",
-  "git_rev": "f1df63a",
-  "battery_version": "50871dc4fd96",
+  "date": "2026-12-06T13:30:14",
+  "git_rev": "a9dc637",
+  "battery_version": "a5e998815fef",
   "provider": {
     "name": "local",
     "model": "qwen3-4b"
@@ -17,7 +17,7 @@
     "routing_mode": "off"
   },
   "model_version": "",
-  "label": "run",
+  "label": "iter-3-final",
   "notes": "",
-  "run": "2026-12-05_2238_run"
+  "run": "2026-12-06_1330_iter-3-final"
 }

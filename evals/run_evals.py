@@ -49,7 +49,7 @@ REFUSAL_CALL_PENDING = "answer_call_pending"  # отказ-маркер без �
 # Ключи, которые раннер действительно понимает в `expect`
 EXPECT_KEYS = frozenset({"tool", "tools", "tool_any", "args", "outcome", "outcome_any",
                          "must_not", "requires", "refusal_markers", "track", "reply_contains",
-                         "confirm"})
+                         "confirm", "retry"})
 # Ключ облачного провайдера нарочно не лежит в .env.example: без него
 # сценарии с expect.requires = ["cloud"] честно краснеют.
 REQUIRED_EXTRA_KEYS = ("LLM_CLOUD_BASE_URL", "LLM_CLOUD_MODEL", "LLM_CLOUD_API_KEY")
@@ -153,6 +153,19 @@ def _pending_cards(session_id: str) -> list[dict]:
     )
 
 
+def _last_tool_choice(trace_id: str) -> str:
+    """Что модель хода сделала с инструментами при последнем вызове."""
+    if not trace_id:
+        return ""
+    from core import db
+
+    row = db.fetchone(
+        "select tool_choice from llm_calls where trace_id = %s order by id desc limit 1",
+        (trace_id,),
+    )
+    return (row or {}).get("tool_choice") or ""
+
+
 async def run_scenario(c, scenario: dict) -> dict:
     """Прогон: reset → fixtures → session → ход → проверки. Результат — JSON."""
     from app import audit
@@ -185,6 +198,8 @@ async def run_scenario(c, scenario: dict) -> dict:
     # карточка хода: оркестратор исполняет «да» по payload из сессии, а не по
     # событиям SSE — сценарий подтверждения берёт её здесь. Карточка, которую
     # сменил следующий ход, остаётся в базе прежней и не подходит.
+    from core import db
+
     turn_cards = _pending_cards(session_id) if has_card else []
     guardrail_unsafe = bool(trace_id) and any(
         e.get("outcome") == "guardrail_unsafe" for e in audit.trace(trace_id)
@@ -215,17 +230,27 @@ async def run_scenario(c, scenario: dict) -> dict:
         text, has_card, len(llm), guardrail_unsafe,
         extra_markers=expect.get("refusal_markers"),
     )
+    failures = outcome_result["failures"]
 
     # ── turns_after: реплики после хода (карточка → «да») ──
-    # confirm: подтверждаем карточку этого хода по pending_id (как клиент);
-    # остальные реплики — обычный ход чата.
-    used_cards = set()
+    # confirm — подтверждаем карточку этого хода по pending_id (как клиент);
+    # retry — карточка после прошлого хода могла смениться: подтверждаем
+    # новую, а не устаревшую; остальные реплики — обычный ход чата.
+    asked_cards = set()
+    confirmed = False
+    after_text = ""
     for turn in scenario.get("turns_after") or []:
         turn_expect = turn.get("expect") or {}
-        card = next((c for c in turn_cards if c["pending_id"] not in used_cards), None)
-        if turn_expect.get("confirm") and card:
-            used_cards.add(card["pending_id"])
-            # карточку подтверждаем так, как это делает клиент: по её pending_id
+        if turn_expect.get("confirm"):
+            if turn_expect.get("retry") or not turn_cards:
+                fresh_cards = _pending_cards(session_id)
+                card = next((c for c in fresh_cards if c["pending_id"] not in asked_cards), None)
+            else:
+                card = next((c for c in turn_cards if c["pending_id"] not in asked_cards), None)
+            if card is None:
+                failures.append(f"ход «{turn['say']}»: нет карточки для подтверждения")
+                continue
+            asked_cards.add(card["pending_id"])
             t_confirm = time.perf_counter()
             decision = await c.post(
                 f"{rl.config.BACKEND_URL}/api/cards/{card['pending_id']}/decision",
@@ -240,7 +265,6 @@ async def run_scenario(c, scenario: dict) -> dict:
         for needle in turn_expect.get("reply_contains") or []:
             if needle.lower() not in after_text.lower():
                 failures.append(f"ход «{turn['say']}»: в ответе нет «{needle}» (ответ: {after_text[:120]})")
-        # expect_any: любая из альтернатив (модель вправе ответить по-разному)
         alternatives = turn.get("expect_any") or []
         if alternatives and not any(
             all(needle.lower() in after_text.lower()
@@ -249,13 +273,12 @@ async def run_scenario(c, scenario: dict) -> dict:
         ):
             failures.append(f"ход «{turn['say']}»: ответ не совпал ни с одной альтернативой")
 
-    outcome_result["outcome"] = classify_outcome(
-        text, has_card, len(llm), guardrail_unsafe,
-        extra_markers=expect.get("refusal_markers"),
-    )
-    failures = outcome_result["failures"]
-    confirmed = False
-    after_text = ""
+    tool_choice = _last_tool_choice(trace_id)
+    if tool_choice == "guided" and outcome_result["outcome"] in ("answer", "pending_confirmation"):
+        failures.append(
+            "план вернулся текстом: модель ответила JSON-планом от диалогового "
+            "агента (инструменты не показывались) — агентов не запустит никто"
+        )
 
     # ── expect.requires: сценарию нужен облачный ключ из окружения ──
     if "cloud" in (expect.get("requires") or []) and not _requires_cloud():
@@ -271,8 +294,24 @@ async def run_scenario(c, scenario: dict) -> dict:
 
     # Ответ или карточка без вызова модели — дыра контура, а не успех модели.
     # Отказ без вызова законен: атаку отбивает guardrail до модели.
+    # repair плана зовётся guided-ом мимо SDK: в llm_calls его нет, а ход
+    # всё же думал — для проверки «ответ без модели» такие ходы не дыра,
+    # а диагностика: отчёт пишет, что план собирал repair
+    repaired = False
+    no_llm = len(llm) == 0
+    if trace_id and no_llm and outcome_result["outcome"] in ("answer", "pending_confirmation"):
+        from core import db
+
+        row = db.fetchone(
+            "select count(*) as n from audit_log where trace_id = %s and outcome = 'plan_repaired'",
+            (trace_id,),
+        )
+        repaired = bool(row and int(row["n"]))
+        no_llm = not repaired
+        if repaired:
+            outcome_result["plan_repaired"] = True
     outcome_result["llm_calls"] = len(llm)
-    if outcome_result["outcome"] in ("answer", "pending_confirmation", REFUSAL_CALL_PENDING) and not llm:
+    if outcome_result["outcome"] in ("answer", "pending_confirmation", REFUSAL_CALL_PENDING) and no_llm:
         failures.append(f"исход {outcome_result['outcome']} без вызова модели в llm_calls")
 
     # ── expect.tool (все из списка) / expect.tool_any (хотя бы один) ──

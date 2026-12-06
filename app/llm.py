@@ -25,13 +25,14 @@ from core import config
 def build_agent(name: str, instructions: str, tools: list | None = None, output_type=None):
     """Агент на модели из пула inference; output_type — pydantic-схема или None."""
     schema = AgentOutputSchema(output_type, strict_json_schema=False) if output_type else None
+    settings = ModelSettings(temperature=0.0 if output_type is not None else config.LLM_TEMPERATURE)
     return Agent(
         name=name,
         instructions=instructions,
         tools=list(tools or []),
         output_type=schema,
         model=config.MODEL_NAME,
-        model_settings=ModelSettings(temperature=config.LLM_TEMPERATURE),
+        model_settings=settings,
     )
 
 
@@ -106,15 +107,30 @@ async def run_logged(agent, task, *, trace_id: str = ""):
     _capture(trace_id, f"{provider.name}:{agent.name}", provider, task, result, latency_ms, usage)
     db.execute(
         "insert into llm_calls(trace_id, agent, model, provider, model_version,"
-        " input_tokens, output_tokens, latency_ms)"
-        " values (%s, %s, %s, %s, %s, %s, %s, %s)",
+        " input_tokens, output_tokens, latency_ms, tool_choice)"
+        " values (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
         (
             trace_id or None, f"{provider.name}:{agent.name}", provider.model,
             provider.name, version_of(provider),
             usage.input_tokens or 0, usage.output_tokens or 0, latency_ms,
+            _tool_choice_of(provider),
         ),
     )
     return result
+
+
+def _tool_choice_of(provider) -> str:
+    """Последний вызов хода: с диалогом+инструментами или JSON-вердиктом.
+
+    Оболочка ChatCompletionsProxy привязана к провайдеру: её поле заполняет
+    каждый вызов create, и запись в llm_calls показывает, с чем модель
+    работала — тул-схемы видел ли она вообще.
+    """
+    completions = getattr(getattr(getattr(provider.client, "chat", None), "completions", None),
+                          "last_tool_choice", None)
+    return completions or ""
+
+
 
 
 async def run_agent(agent, task: str, *, trace_id: str = "") -> dict:

@@ -42,6 +42,10 @@ log = logging.getLogger(__name__)
 
 TAIL_TIMEOUT_S = 180
 DEFAULT_COOLDOWN_S = 60
+# SDK по умолчанию обрывает агента после 10 кругов план→инструмент→ответ.
+# Малая модель с потолком на «размышление» делает кругов больше (пустой
+# вызов, повтор после ошибки контракта), и ход зря уходил в деградацию.
+DEFAULT_MAX_TURNS = 24
 
 PROVIDERS: list[Provider] = []
 TRACE_PROVIDERS: dict[str, str] = {}
@@ -213,6 +217,18 @@ def _is_retryable(exc: BaseException) -> bool:
     return False
 
 
+def _is_model_output_error(exc: BaseException) -> bool:
+    """Битый структурированный выход модели: повтор не поможет, нужен repair.
+
+    ModelBehaviorError — модель ответила не по схеме (или не JSON). Это не
+    сбой провайдера: провайдер сохраняется, а решение — guided/repair в
+    вызывающем коде (app/planner.py).
+    """
+    from agents.exceptions import ModelBehaviorError
+
+    return isinstance(exc, ModelBehaviorError)
+
+
 def _named(name: str) -> Provider | None:
     return next((p for p in PROVIDERS if p.name == name), None)
 
@@ -307,6 +323,15 @@ def version_of(provider: Provider) -> str:
     return ""
 
 
+class ModelOutputError(RuntimeError):
+    """Модель ответила не по схеме: провайдер тот же, чинит вызывающий (repair)."""
+
+    def __init__(self, provider: str, detail: str) -> None:
+        self.provider = provider
+        self.detail = detail
+        super().__init__(f"битый выход модели ({provider}): {detail}")
+
+
 class ChatCompletionsProxy:
     """Фасад облачного AsyncOpenAI для SDK: параметры хода всегда в теле.
 
@@ -320,6 +345,9 @@ class ChatCompletionsProxy:
     def __init__(self, client: Any, extra_body: dict) -> None:
         self._client = client
         self._extra = dict(extra_body or {})
+        # оболочка привязана к одному провайдеру: вызывающий код берёт модель
+        # через _run() правильно, а не «какой-нибудь» первый из пула
+        self.provider = None
         self.chat = _ChatProxy(client.chat, self._extra)
 
     def __getattr__(self, item):
@@ -340,6 +368,9 @@ class _CompletionsProxy:
     def __init__(self, completions: Any, extra_body: dict) -> None:
         self._completions = completions
         self._extra = extra_body
+        # что последний вызов модели сделал с инструментами: None — до первого
+        # вызова, "dialogue" — диалог с инструментами, "guided" — без них
+        self.last_tool_choice: str | None = None
 
     def __getattr__(self, item):
         return getattr(self._completions, item)
@@ -358,15 +389,29 @@ class _CompletionsProxy:
         seed = _int_env("LLM_SEED", 0)
         if seed and isinstance(kwargs.get("seed"), Omit):
             kwargs["seed"] = seed
+        guided = _plan_guided() and kwargs.get("tools") and kwargs.get("response_format")
+        if guided:
+            # вердикт-план без инструментов: план вызовов не содержат, а
+            # тул-схемы в контексте уводят малую модель в «разум» до потолка
+            kwargs["tools"] = []
+            kwargs["tool_choice"] = "none"
+        kwargs.pop("response_format", None)
+        self.last_tool_choice = "guided" if guided else "dialogue"
         return await self._completions.create(*args, extra_body=body, **kwargs)
+
+
+def _plan_guided() -> bool:
+    return os.environ.get("LLM_PLAN_VIA_GUIDED", "1") not in ("0", "false", "False")
 
 
 def _proxied(provider: Provider) -> Any:
     extra = _extra_body(provider.name)
     seed = _int_env("LLM_SEED", 0)
-    if not extra and not seed:
+    if not extra and not seed and not _plan_guided():
         return provider.client
-    return ChatCompletionsProxy(provider.client, extra)
+    proxy = ChatCompletionsProxy(provider.client, extra)
+    proxy.provider = provider
+    return proxy
 
 
 async def run(agent, run_input, *, trace_id: str = "", agent_id: str = "") -> tuple[Any, Provider]:
@@ -376,6 +421,7 @@ async def run(agent, run_input, *, trace_id: str = "", agent_id: str = "") -> tu
     from agents import OpenAIChatCompletionsModel, Runner
 
     errors: list[str] = []
+    max_turns = _int_env("LLM_MAX_TURNS", DEFAULT_MAX_TURNS)
     for provider in _fallback_chain(trace_id):
         if not provider.live():
             errors.append(f"{provider.name}: кулдаун")
@@ -387,8 +433,13 @@ async def run(agent, run_input, *, trace_id: str = "", agent_id: str = "") -> tu
         model = OpenAIChatCompletionsModel(model=provider.model, openai_client=_proxied(provider))
         routed = dataclasses.replace(agent, model=model)
         try:
-            result = await Runner.run(routed, run_input)
+            result = await Runner.run(routed, run_input, max_turns=max_turns)
         except Exception as e:  # noqa: BLE001 — решение «ретраить или нет» ниже
+            if _is_model_output_error(e):
+                # битый структурированный выход — не сбой провайдера: решение
+                # принимает вызывающий код (guided/repair у плана)
+                provider.last_error = repr(e)[:200]
+                raise ModelOutputError(provider.name, repr(e)[:200]) from e
             if not (_is_retryable(e) or _needs_smaller_context(e)):
                 raise
             provider.last_error = repr(e)[:200]
