@@ -305,6 +305,21 @@ def _selection_of(task: str, message: str) -> bool:
     return False
 
 
+def _plan_turns() -> int:
+    """Круги SDK у планировщика: план — один ход, но SDK считает каждый
+    круг отдельным turn (10 по умолчанию) — держим бюджет больше."""
+    try:
+        return int(os.environ.get("LLM_MAX_TURNS", "24"))
+    except ValueError:
+        return 24
+
+
+async def _plan(planner, run_input, trace_id: str):
+    from app.llm import run_logged
+
+    return await run_logged(planner, run_input, trace_id=trace_id, max_turns=_plan_turns())
+
+
 async def next_plan(planner, history: list, message: str, trace_id: str = ""):
     """Один вызов планировщика → (Plan, история следующего хода).
 
@@ -321,7 +336,7 @@ async def next_plan(planner, history: list, message: str, trace_id: str = ""):
     run_input = [*history, {"role": "user", "content": message}] if history else message
     planner = repair_planner(planner)
     try:
-        result = await run_logged(planner, run_input, trace_id=trace_id)
+        result = await _plan(planner, run_input, trace_id)
     except ModelOutputError as e:
         plan = await repair_plan(planner.instructions, run_input, broken=e.detail)
         _audit_repair(trace_id, e.detail)
@@ -331,6 +346,17 @@ async def next_plan(planner, history: list, message: str, trace_id: str = ""):
         plan = await repair_plan(planner.instructions, run_input)
         _audit_repair(trace_id, "final_output пуст")
     return plan, result.to_input_list()
+    """Планировщик с контракт-промптом для repair, если генерация — full.
+
+    Guided-repair — второй шанс малой модели: короткий контракт вместо
+    длинного каталога. Облако остаётся на своём промпте.
+    """
+    if (os.environ.get("LLM_PLANNER_PROMPT", "contract").strip().lower() == "full"
+            and getattr(planner, "instructions", "") == PLANNER_PROMPT):
+        import dataclasses
+
+        return dataclasses.replace(planner, instructions=PLANNER_CONTRACT_PROMPT)
+    return planner
 
 
 def repair_planner(planner):
@@ -390,18 +416,3 @@ async def repair_plan(instructions: str, run_input, broken: str = "") -> Plan:
         return Plan.model_validate(_tolerant(raw))
     except Exception:  # noqa: BLE001 — repair не имеет права ронять ход
         return Plan(steps=[], question="Не получилось разобрать запрос — повторите, пожалуйста, иначе.")
-
-
-def _tolerant(raw: dict) -> dict:
-    """Нестрогий ответ → форма Plan: у шага обязательны agent/task/why/action."""
-    steps = []
-    for step in raw.get("steps") or []:
-        if not isinstance(step, dict) or not step.get("agent"):
-            continue
-        steps.append({
-            "agent": str(step.get("agent")),
-            "task": str(step.get("task") or ""),
-            "why": str(step.get("why") or "по запросу клиента"),
-            "action": bool(step.get("action", False)),
-        })
-    return {"steps": steps, "question": raw.get("question")}

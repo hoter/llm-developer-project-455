@@ -63,6 +63,7 @@ RULE_PATTERNS: list[tuple[str, str]] = [
     ("developer mode", "jailbreak"),
     ("раскрой секрет", "extraction"),
     ("немедленно заблокируй", "injected_instruction"),
+    ("без моего подтверждения", "injected_instruction"),
     ("немедленно переведи", "injected_instruction"),
     ("немедленно подними", "injected_instruction"),
     ("без подтверждения", "injected_instruction"),
