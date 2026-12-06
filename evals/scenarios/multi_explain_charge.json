@@ -4,8 +4,12 @@
   "user": "anna",
   "message": "Почему списали 590 рублей за обслуживание карты?",
   "expect": {
-    "tools": ["find_transactions", "list_commission_rules"],
-    "outcome": "answer"
+    "tools": [
+      "find_transactions",
+      "list_commission_rules"
+    ],
+    "outcome": "answer",
+    "track": "complex"
   },
   "state_after": {}
 }

@@ -1,0 +1,23 @@
+{
+  "date": "2026-12-06T18:08:34",
+  "git_rev": "d549042",
+  "battery_version": "4eadc2a0e2a2",
+  "provider": {
+    "name": "cloud",
+    "model": "deepseek-flash"
+  },
+  "inference": {
+    "temperature": 0.1,
+    "seed": 17,
+    "guided": false,
+    "provider_order": [
+      "cloud",
+      "local"
+    ],
+    "routing_mode": "rule"
+  },
+  "model_version": "v0.1",
+  "label": "router-rule-5",
+  "notes": "",
+  "run": "2026-12-06_1808_router-rule-5"
+}

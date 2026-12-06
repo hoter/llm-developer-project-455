@@ -393,12 +393,17 @@ async def run_scenario(c, scenario: dict) -> dict:
 
 
     # ── expect.track: решение router в текущем ROUTING_MODE ──
+    # разметка батареи (expect.track) — «класс батареи» для пограничных фраз
+    # («как заблокировать?» — вопрос о правиле, класс kb, хотя таблица по
+    # глаголу ставит action); сравниваем решение router с ним, а не с
+    # треками, которыми ход ходил в пул
     if "track" in expect:
         from inference import router
 
         message = scenario["message"]
         track = (await router.classify_with_model(message)
                  if os.environ.get("ROUTING_MODE") == "prompt" else router.classify(message))
+        outcome_result["track"] = track
         outcome_result["track_ok"] = track == expect["track"]
 
     outcome_result["ok"] = not failures

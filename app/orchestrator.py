@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from collections.abc import Awaitable, Callable
 
@@ -36,7 +37,7 @@ PHANTOM_NOTICE = (
 # глаголы-заявления об исполнении (прошедшее время) для поиска фантомов
 PHANTOM_CLAIMS = (
     "заблокирован", "заблокировал", "повышен", "повысил", "установлен", "изменил",
-    "изменен", "выполнен", "обновлен", "выполнил", "произведен",
+    "изменен", "выполнен", "обновлен", "выполнил", "произведен", "успешно", "готово",
 )
 
 
@@ -69,6 +70,20 @@ def _mark_phantom(session, plan, runs: list[dict]) -> None:
 def _phantom_of(session) -> list[str]:
     card = cards.active(session)
     return list(getattr(card, "phantom", []) or []) if card is not None else []
+
+
+def _is_explain_request(message: str, plan) -> bool:
+    """Ход спрашивает о правилах/порядке действия, а не просит сделать?
+
+    Признак — вопрос («как заблокировать?», «что будет», «какие правила»)
+    и отсутствие прямой команды. Такая карточка, даже выданная моделью,
+    противоречит вопросу: клиент спрашивал, как, — и её не показываем.
+    """
+    text = (message or "").strip().lower()
+    question = bool(re.search(r"^(как|что|можно|почему|зачем|какие|какой|где)\b", text))
+    command = bool(re.search(r"^(заблокир|подним|постав|измен|обнов|смен|удали|отмен)", text))
+    has_read = any(step.agent in ("kb", "data", "ops") for step in plan.steps)
+    return question and not command and has_read
 
 
 def _sources_of(runs: list[dict]) -> list[str]:
@@ -124,6 +139,11 @@ async def run_turn(session: Session, message: str, emit: Emit) -> None:
             await emit({"type": "reply", "text": plan.question, "sources": []})
             return
 
+        # ход про объяснение правила («как заблокировать?», «какие правила»)
+        # не исполняет и не готовит ничего — карточка от такого хода была бы
+        # фантомным «действием» (у малой модели это и бывает)
+        explain_only = _is_explain_request(message, plan)
+
         runs = []
         card_before = cards.active(session)
         if plan.steps:
@@ -137,7 +157,15 @@ async def run_turn(session: Session, message: str, emit: Emit) -> None:
                 runs.append({"agent": step.agent, "task": step.task, **run})
                 fresh = cards.active(session)
                 if fresh is not None and (card_before is None or fresh.pending_id != card_before.pending_id):
-                    break  # карточка создана — ход завершаем: ждём подтверждение
+                    if explain_only:
+                        # вопрос о правиле не должен заканчиваться карточкой
+                        cards.settle(session, fresh, "denied")
+                        audit.append(session.user.sub, fresh.action, "denied",
+                                     trace_id=session.trace_id,
+                                     session_id=session.session_id,
+                                     detail="explain-only turn: клиент спрашивал о правилах")
+                    else:
+                        break  # карточка создана — ход завершаем: ждём подтверждение
         if plan.steps:
             # фантомное «да»: агент не вызвал prepare_, а ответ утверждает
             # «заблокировал/поднял» — это заявление об исполнении без карточки
@@ -147,8 +175,18 @@ async def run_turn(session: Session, message: str, emit: Emit) -> None:
         editor_run = await run_agent(editor, editor_task(message, runs), trace_id=session.trace_id)
         reply_text, sources = editor_run["report"], _sources_of(runs)
     except Exception as e:  # noqa: BLE001 — пул провайдеров исчерпан: деградация, не ошибка
-        await _degrade_turn(session, message, emit, repr(e)[:160])
-        return
+        from inference.providers import ModelOutputError
+
+        if runs and isinstance(e, ModelOutputError):
+            # доклад агентов есть, а редактор упёрся в потолок: ход не теряем
+            # и не уходим в деградацию — доклады уже содержат ответ
+            reply_text, sources = _fallback_reply(runs, e)
+            audit.append(session.user.sub, "editor:fallback", "length_fallback",
+                         trace_id=session.trace_id, session_id=session.session_id,
+                         detail=repr(e)[:160])
+        else:
+            await _degrade_turn(session, message, emit, repr(e)[:160])
+            return
 
     # 3) фантомное «да» в тексте ответа: действие заявлено без карточки —
     # клиент обязан видеть, что ничего не исполнено, а фантом уходит в аудит
@@ -202,6 +240,25 @@ async def run_turn(session: Session, message: str, emit: Emit) -> None:
         "text": reply_text,
         "sources": sources,
     })
+
+
+def _fallback_reply(runs: list[dict], error: Exception) -> tuple[str, list[str]]:
+    """Редактор не выдал ответ из-за потолка: отдаём доклады агентов как есть.
+
+    Локальная модель на 384 токенах иногда занимает потолок на пустом
+    рассуждении — это не отказ провайдера. Факты у агентов уже собраны,
+    и честнее показать их, чем звать оператора.
+    """
+    title = {"data": "Данные клиента", "ops": "Операции", "kb": "База знаний",
+             "actions": "Действия", "tickets": "Обращение"}
+    parts = [f"**{title.get(run['agent'], run['agent'])}**: {run.get('report', '').strip()}"
+             for run in runs if run.get("report", "").strip()]
+    text = "\n\n".join(parts) or "Не удалось собрать ответ — попробуйте уточнить запрос."
+    sources = sorted({src for run in runs for tool in run.get("tools", [])
+                      if isinstance(tool.get("result"), dict)
+                      for src in [h.get("source") for h in tool["result"].get("results", [])
+                                  if isinstance(h, dict)] if src})
+    return text, sources
 
 
 async def _degrade_turn(session: Session, message: str, emit: Emit, error: str) -> None:

@@ -106,6 +106,20 @@ def local_run_problem() -> str:
             "прогон локальной модели — LLM_PROVIDER_ORDER=local,cloud в .env, перезапуск api, make eval")
 
 
+def _router_map() -> dict:
+    """Таблица трек → провайдер из inference.router (для записи версии)."""
+    try:
+        from inference.router import TRACK_PROVIDER
+
+        return dict(TRACK_PROVIDER)
+    except Exception:  # noqa: BLE001 — release без router тоже допустим
+        return {}
+
+
+def _write_versions(data: dict) -> None:
+    VERSIONS_FILE.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
 def sha256_of(path: Path) -> str:
     """sha256 файла в hex, чтение кусками: GGUF весит гигабайты."""
     digest = hashlib.sha256()
@@ -178,9 +192,23 @@ def main() -> None:
             "model": os.environ.get("LLM_CLOUD_MODEL", ""),
         }
 
+    data = {
+        "current": data.get("current", ""),
+        "models": data.get("models", {}),
+        "releases": data.get("releases", {}),
+        "routing": data.get("routing", {}),
+    }
+    release["router"] = {
+        "mode": os.environ.get("ROUTING_MODE", "off"),
+        "provider_map": _router_map(),
+    }
     data["releases"][args.version] = release
     data["current"] = args.version
-    VERSIONS_FILE.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    data["routing"] = {
+        "mode": os.environ.get("ROUTING_MODE", "off"),
+        "policy": "simple_read|kb|action → local; complex → cloud (see versions[*].router)",
+    }
+    _write_versions(data)
 
     # Прогон-доказательство входит в коммит выпуска вместе с versions.json.
     subprocess.run(["git", "add", str(VERSIONS_FILE.relative_to(ROOT)), run], cwd=ROOT)
