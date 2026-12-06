@@ -116,11 +116,18 @@ def mask_text(text: str, labels: _Labels | None = None, names: list[str] | None 
 
 
 def mask_messages(messages: list[dict]) -> list[dict]:
-    """Маскирование реплик: текст сообщений (и tool-содержимое) без mutable-мутаций."""
+    """Маскирование реплик: текст сообщений (и tool-содержимое) без mutable-мутаций.
+
+    Reasoning-блоки (сохранённый «разум» модели от прошлых ходов) наружу не
+    уходят: это не часть диалога и не кэш облака, а внутренний след контура.
+    Остальные сообщения сохраняются.
+    """
     labels = _Labels()
     names = _names()
     masked: list[dict] = []
     for message in messages or []:
+        if message.get("type") == "reasoning":
+            continue
         item = dict(message)
         if isinstance(item.get("content"), str):
             item["content"] = mask_text(item["content"], labels, names)

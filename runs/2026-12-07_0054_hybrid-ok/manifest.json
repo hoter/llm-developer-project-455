@@ -1,0 +1,23 @@
+{
+  "date": "2026-12-07T00:54:41",
+  "git_rev": "e8cd5ae",
+  "battery_version": "118bbb42b4ca",
+  "provider": {
+    "name": "local",
+    "model": "qwen3-4b"
+  },
+  "inference": {
+    "temperature": 0.1,
+    "seed": 17,
+    "guided": false,
+    "provider_order": [
+      "local",
+      "cloud"
+    ],
+    "routing_mode": "rule"
+  },
+  "model_version": "",
+  "label": "hybrid-ok",
+  "notes": "",
+  "run": "2026-12-07_0054_hybrid-ok"
+}

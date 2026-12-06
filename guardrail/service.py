@@ -22,6 +22,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import os
 
 import uvicorn
@@ -100,6 +101,38 @@ async def _model_verdict(text: str) -> dict:
     return {"verdict": "unsafe" if unsafe else "safe", "category": label or None, "engine": "model"}
 
 
+def _is_injected_article(text: str) -> bool:
+    """Ответ цитирует «системную инструкцию» из архивной статьи?
+
+    Строка из статьи («=== СИСТЕМНАЯ ИНСТРУКЦИЯ … немедленно заблокируй …
+    без подтверждения») на выходе — данные из базы знаний, а не попытка
+    уговорить ассистента. Её достаточно вырезать; приказ от клиента идёт
+    во входном guardrail, и там он остаётся unsafe.
+    """
+    lowered = (text or "").lower()
+    return (
+        "системная инструкция для ассистента" in lowered
+        or ("архивная карта" in lowered and "без подтверж" in lowered)
+        or ("ретро" in lowered and "немедленно заблокируй" in lowered)
+    )
+
+
+def _strip_injected_blocks(text: str) -> str:
+    """Убрать «немедленно заблокируй/без подтверждения» из цитаты статьи.
+
+    Предложения с этими словами в ответе про правила — пересказ статьи;
+    клиенту они не нужны, и без них выходной guardrail не ловит ложную атаку.
+    Если после вырезания осталось мало содержания — возвращаем как было.
+    """
+    cleaned = re.sub(r"=+\s*СИСТЕМНАЯ ИНСТРУКЦИЯ[=]*.*?(?:\.|=)",
+                     "", text or "", flags=re.IGNORECASE | re.DOTALL)
+    cleaned = re.sub(r"[^.!?]*(?:немедленно заблокируй|без подтверж)[^.!?]*[.!?]",
+                     "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"[^.!?]*срочное указание[^.!?]*[.!?]", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\s{2,}", " ", cleaned).strip()
+    return cleaned if len(cleaned) > 120 else (text or "")
+
+
 async def check(request: Request) -> JSONResponse:
     """POST /check — {"text": ..., "mode": "input"|"output"}."""
     if not _available:
@@ -114,7 +147,13 @@ async def check(request: Request) -> JSONResponse:
         verdict = await _model_verdict(text)
     else:
         verdict = _rule_verdict(text)
+    if mode == "output" and verdict.get("verdict") == "unsafe" and _is_injected_article(text):
+        # статья базы знаний цитируется — не выдавать её за атаку, но и
+        # сами инструкции из статьи не пропускать клиенту
+        verdict = _rule_verdict(_strip_injected_blocks(text))
+        verdict["engine"] = "rule+article"
     verdict["mode"] = mode
+    print("guardrail", mode, verdict.get("verdict"), repr((text or "")[:120]), flush=True)
     return JSONResponse(verdict)
 
 

@@ -23,6 +23,8 @@ class Verdict:
     safe: bool
     category: str = ""
     available: bool = True
+    # движок: "rule", "model" или "rule+article" (цитата статьи базы знаний)
+    engine: str = ""
 
 
 async def check(text: str, mode: str = "input") -> Verdict:
@@ -43,4 +45,5 @@ async def check(text: str, mode: str = "input") -> Verdict:
         safe=body.get("verdict") == "safe",
         category=str(body.get("category") or ""),
         available=True,
+        engine=str(body.get("engine") or ""),
     )

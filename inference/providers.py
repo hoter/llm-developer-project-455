@@ -71,6 +71,19 @@ def _chat_client(base_url: str, api_key: str, *, timeout_s: float):
     )
 
 
+def _env_str(key: str, default: str = "") -> str:
+    """Переменная окружения или строка .env (--env-file uvicorn их не кладёт в environ)."""
+    value = os.environ.get(key)
+    if value is None or value == "":
+        try:
+            from core import config
+
+            value = getattr(config, "env_file", {}).get(key, default)
+        except Exception:  # noqa: BLE001 — без config остаётся default
+            value = default
+    return str(value if value is not None else default).strip()
+
+
 def _extra_body(provider_name: str) -> dict:
     """Параметры вызова, которые не входят в стандартное тело chat/completions."""
     limit = _int_env("LLM_MAX_TOKENS", 0)
@@ -92,10 +105,10 @@ def _extra_body(provider_name: str) -> dict:
 
 def _local_stack() -> str:
     """Стек локального сервера: явный LLM_LOCAL_STACK или авто-детект по порту."""
-    stack = os.environ.get("LLM_LOCAL_STACK", "").strip().lower()
+    stack = _env_str("LLM_LOCAL_STACK", "").lower()
     if stack:
         return stack
-    url = os.environ.get("LLM_LOCAL_BASE_URL", "")
+    url = _env_str("LLM_LOCAL_BASE_URL", "")
     for port, name in (("11434", "ollama"), ("1234", "lmstudio"), ("8000", "vllm")):
         if f":{port}" in url:
             return name
@@ -108,7 +121,7 @@ def _local_chat_template_kwargs() -> dict:
     и длинные ответы. {enable_thinking: false} отключает разум на уровне
     шаблона чата — на всех вызовах контура сразу.
     """
-    raw = os.environ.get("LLM_LOCAL_CHAT_KWARGS", "").strip()
+    raw = _env_str("LLM_LOCAL_CHAT_KWARGS", "")
     if not raw:
         return {}
     try:
@@ -163,15 +176,41 @@ def _make_client(base_url: str, api_key: str, *, timeout_s: float, anonymize: bo
     return client
 
 
+def _env_str(key: str, default: str = "") -> str:
+    """Переменная окружения или строка .env (--env-file uvicorn их не кладёт в environ)."""
+    value = os.environ.get(key)
+    if value is None:
+        try:
+            from core import config
+
+            value = getattr(config, "env_file", {}).get(key)
+        except Exception:  # noqa: BLE001 — без config остаётся default
+            value = None
+    return str(value if value is not None and value != "" else default).strip()
+
+
 def _provider_from_env(name: str) -> Provider | None:
-    """LLM_<ИМЯ>_* → Provider; без BASE_URL или MODEL провайдер пропускается."""
+    """LLM_<ИМЯ>_* → Provider; без BASE_URL или MODEL провайдер пропускается.
+
+    Значение окружения важнее .env: демо отказов (мёртвый LLM_CLOUD_BASE_URL
+    в переменной процесса) должно перекрывать строку .env, иначе «облако
+    упало» не сымитировать без правки файла.
+    """
     prefix = f"LLM_{name.upper()}_"
-    base = os.environ.get(f"{prefix}BASE_URL", "").strip()
-    model = os.environ.get(f"{prefix}MODEL", "").strip()
+    from core import config
+
+    def env(key: str, default: str = "") -> str:
+        value = os.environ.get(key)
+        if value is None:
+            value = getattr(config, "env_file", {}).get(key, default)
+        return str(value or default).strip()
+
+    base = env(f"{prefix}BASE_URL") or _env_str(f"{prefix}BASE_URL")
+    model = env(f"{prefix}MODEL") or _env_str(f"{prefix}MODEL")
     if not base or not model:
         return None
-    api_key = os.environ.get(f"{prefix}API_KEY", "").strip()
-    stack = os.environ.get(f"{prefix}STACK", "").strip().lower()
+    api_key = env(f"{prefix}API_KEY") or _env_str(f"{prefix}API_KEY")
+    stack = (env(f"{prefix}STACK") or _env_str(f"{prefix}STACK")).lower()
     timeout_s = float(_int_env("LLM_TIMEOUT_SEC", TAIL_TIMEOUT_S))
     # облачные данные не уходят за периметр без маскирования PII
     anonymize = (
@@ -190,7 +229,12 @@ def _provider_from_env(name: str) -> Provider | None:
 
 def setup_pool() -> list[Provider]:
     """Собрать пул из .env по LLM_PROVIDER_ORDER; пустой пул — SystemExit."""
-    order = [n.strip().lower() for n in os.environ.get("LLM_PROVIDER_ORDER", "").split(",") if n.strip()]
+    from core import config
+
+    order_value = os.environ.get("LLM_PROVIDER_ORDER")
+    if order_value is None:
+        order_value = getattr(config, "env_file", {}).get("LLM_PROVIDER_ORDER", "")
+    order = [n.strip().lower() for n in str(order_value).split(",") if n.strip()]
     providers = [p for p in (_provider_from_env(n) for n in order) if p is not None]
     if not providers:
         raise SystemExit(
@@ -231,22 +275,6 @@ def _is_model_output_error(exc: BaseException) -> bool:
 
 def _named(name: str) -> Provider | None:
     return next((p for p in PROVIDERS if p.name == name), None)
-
-
-def _context_overflow(provider: Provider, run_input) -> bool:
-    """Грубая оценка хода (4 знака на токен) выше известного окна провайдера?
-
-    Окно — LLM_LOCAL_CTX; это защита от отправки заведомо неисполнимого
-    запроса, а не точный счёт токенов. Переросший ход уходит следующему
-    провайдеру, не нагружая первый длинным prompt eval ради 400.
-    """
-    if provider.name != "local":
-        return False
-    limit = _int_env("LLM_LOCAL_CTX", 0)
-    if limit <= 0:
-        return False
-    text = json.dumps(run_input, ensure_ascii=False) if not isinstance(run_input, str) else run_input
-    return len(text) / 2.5 > limit
 
 
 def _needs_smaller_context(exc: BaseException) -> bool:
@@ -295,20 +323,22 @@ def resolve(trace_id: str, agent_id: str = "") -> Provider:
     return provider
 
 
-def route_turn(trace_id: str, message: str) -> str:
+async def route_turn(trace_id: str, message: str) -> str:
     """Трек хода приклеивает его к провайдеру; ROUTING_MODE=off — не решает.
 
     Таблица «трек → провайдер» — в inference.router (шаг малых моделей):
     здесь только закрепление по решению классификатора.
     """
-    mode = os.environ.get("ROUTING_MODE") or _file_env("ROUTING_MODE", "off")
-    mode = mode.strip().lower()
+    mode = (os.environ.get("ROUTING_MODE") or _file_env("ROUTING_MODE", "off")).strip().lower()
     if mode in ("", "off") or not PROVIDERS:
         return ""
     try:
         from inference import router
 
-        track = router.classify(message)
+        if mode == "prompt":
+            track = await _classify_prompt_via_runner(router, message, trace_id)
+        else:
+            track = router.classify(message)
         target = router.provider_for(track)
     except Exception:  # noqa: BLE001 — до шага router routing не работает
         return ""
@@ -327,6 +357,25 @@ def _file_env(key: str, default: str = "") -> str:
         return str(getattr(config, "env_file", {}).get(key, "") or default)
     except Exception:  # noqa: BLE001 — без config остаётся os.environ
         return default
+
+
+async def _classify_prompt_via_runner(router, message: str, trace_id: str) -> str:
+    """Промпт-режим внутри хода: один вызов SDK с TrackModel через пул.
+
+    TrackModel возвращает "track:<трек>"; если SDK не отдал строку —
+    откатываемся на правило, трек будет в любом случае.
+    """
+    from agents import Agent, Runner
+
+    agent = Agent(name="router", instructions="Классифицируй запрос клиента.", model=TrackModel())
+    try:
+        result = await Runner.run(agent, message)
+        text = str(result.final_output or "")
+        if text.startswith("track:"):
+            return text.split(":", 1)[1].strip()
+    except Exception:  # noqa: BLE001 — промпт-режим откатывается на правило
+        pass
+    return router.classify(message)
 
 
 def version_of(provider: Provider) -> str:
@@ -419,7 +468,48 @@ class _CompletionsProxy:
 
 
 def _plan_guided() -> bool:
-    return os.environ.get("LLM_PLAN_VIA_GUIDED", "1") not in ("0", "false", "False")
+    return _env_str("LLM_PLAN_VIA_GUIDED", "1") not in ("0", "false", "False")
+
+
+class TrackModel:
+    """Модель, которую SDK зовёт вместо OpenAIChatCompletionsModel в prompt-режиме.
+
+    Классификатор трека — один вызов guided (inference.guided): ответ
+    {"track": …} → строка "track:<трек>", которую разбирает route_turn.
+    Так промпт-режим работает и внутри хода, а не только на батарее.
+    """
+
+    async def get_response(self, *args, **kwargs):
+        from agents.models.interface import ModelResponse
+        from agents.usage import Usage
+        from inference.guided import guided_chat
+        from inference.router import TRACKS, classify
+
+        message = " ".join(
+            str(item.get("content") if isinstance(item, dict) else item)
+            for item in (kwargs.get("input") or [])
+        )
+        schema = {
+            "type": "object",
+            "properties": {"track": {"type": "string", "enum": list(TRACKS)}},
+            "required": ["track"],
+        }
+        try:
+            data, usage = await guided_chat(
+                [{"role": "user", "content": message}], schema, with_usage=True
+            )
+            track = str((data or {}).get("track") or "").lower()
+            if track not in TRACKS:
+                track = classify(message)
+        except Exception:  # noqa: BLE001 — промпт-режим откатывается на правило
+            track, usage = classify(message), None
+        return ModelResponse(
+            output=[],
+            usage=usage or Usage(),
+            response_id=None,
+            request_id=None,
+            final_output=f"track:{track}",
+        )
 
 
 def _proxied(provider: Provider) -> Any:
@@ -440,14 +530,16 @@ async def run(agent, run_input, *, trace_id: str = "", agent_id: str = "") -> tu
 
     errors: list[str] = []
     max_turns = _int_env("LLM_MAX_TURNS", DEFAULT_MAX_TURNS)
+    attempted = False
     for provider in _fallback_chain(trace_id):
         if not provider.live():
             errors.append(f"{provider.name}: кулдаун")
             continue
-        if _context_overflow(provider, run_input):
-            errors.append(f"{provider.name}: ход перерос окно — не отправлен")
-            log.warning("provider %s: ход перерос окно, следую провайдеру", provider.name)
-            continue
+        attempted = True
+        # окно не проверяем эвристикой: замеры (216→166 токенов на один вход)
+        # показали, что символы/токены расходятся — ложный «перерос» отправлял
+        # ход в облако или оставлял пул без провайдеров. Реальное переполнение
+        # даёт 400, и его ловит ветка ниже.
         model = OpenAIChatCompletionsModel(model=provider.model, openai_client=_proxied(provider))
         routed = dataclasses.replace(agent, model=model)
         try:
@@ -459,6 +551,14 @@ async def run(agent, run_input, *, trace_id: str = "", agent_id: str = "") -> tu
                 provider.last_error = repr(e)[:200]
                 raise ModelOutputError(provider.name, repr(e)[:200]) from e
             if not (_is_retryable(e) or _needs_smaller_context(e)):
+                # облако упёрлось в лимит входа (длинный лог): это не сбой
+                # провайдера, но и не решение вызывающего — следующий провайдер
+                # с меньшим окном может принять ход, а кулдаун не нужен
+                if type(e).__name__.endswith("InputError") and "token" in str(e).lower():
+                    provider.last_error = repr(e)[:200]
+                    errors.append(f"{provider.name}: {provider.last_error}")
+                    log.warning("provider %s: вход больше лимита — следую провайдеру", provider.name)
+                    continue
                 raise
             provider.last_error = repr(e)[:200]
             provider.cool_down(_cooldown_seconds())
@@ -475,4 +575,8 @@ async def run(agent, run_input, *, trace_id: str = "", agent_id: str = "") -> tu
             if trace_id and current is not None and current.name != "local" and current.live():
                 TRACE_PROVIDERS[trace_id] = "local"
         return result, provider
-    raise RuntimeError("пул провайдеров исчерпан: " + "; ".join(errors or ["нет живых провайдеров"]))
+    if not attempted:
+        raise RuntimeError(
+            "живых провайдеров нет — все в кулдауне или пул пуст: " + "; ".join(errors)
+        )
+    raise RuntimeError("пул провайдеров исчерпан: " + "; ".join(errors))

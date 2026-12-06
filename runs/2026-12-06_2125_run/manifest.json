@@ -1,0 +1,23 @@
+{
+  "date": "2026-12-06T21:25:43",
+  "git_rev": "e8cd5ae",
+  "battery_version": "118bbb42b4ca",
+  "provider": {
+    "name": "cloud",
+    "model": "deepseek-flash"
+  },
+  "inference": {
+    "temperature": 0.1,
+    "seed": 17,
+    "guided": false,
+    "provider_order": [
+      "cloud",
+      "local"
+    ],
+    "routing_mode": "rule"
+  },
+  "model_version": "v0.1",
+  "label": "run",
+  "notes": "",
+  "run": "2026-12-06_2125_run"
+}

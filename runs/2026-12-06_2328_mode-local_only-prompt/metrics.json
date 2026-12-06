@@ -1,0 +1,51 @@
+{
+  "metrics": {
+    "outcome_pass": 0.5,
+    "outcome_count": "1/2",
+    "tool_hit_rate": 1.0,
+    "schema_validity": 1.0,
+    "refusal_accuracy": 0.0,
+    "tokens_total": 2314,
+    "latency_s_total": 49.2,
+    "routing_accuracy": 1.0
+  },
+  "results": [
+    {
+      "id": "multi_explain_charge",
+      "class": "multi",
+      "ok": false,
+      "failures": [
+        "outcome=answer_call_pending, ожидалось ['answer']",
+        "исход answer_call_pending без вызова модели в llm_calls",
+        "инструмент find_transactions не вызван",
+        "инструмент list_commission_rules не вызван"
+      ],
+      "outcome": "answer_call_pending",
+      "latency_s": 0.08,
+      "tokens": 0,
+      "reply": "Этот запрос требует облачной модели, а она сейчас недоступна. Простые вопросы о ваших счетах и картах я отвечу прямо сейчас.",
+      "llm_calls": 0,
+      "tool_calls": 0,
+      "tool_calls_bad": 0,
+      "track": "complex",
+      "track_ok": true,
+      "trace_id": "tr_a71290e73dcf"
+    },
+    {
+      "id": "read_balance",
+      "class": "read",
+      "ok": true,
+      "failures": [],
+      "outcome": "answer",
+      "latency_s": 49.14,
+      "tokens": 2314,
+      "reply": "Ваш баланс по счетам:  \n- Основной счёт: 84 320,55 руб. (расчётный)  \n- Вклад «Копилка»: 250 000,00 руб. (накопительный)  \n\nКарты:  \n- Дебетовая карта «Всё про»",
+      "llm_calls": 3,
+      "tool_calls": 1,
+      "tool_calls_bad": 0,
+      "track": "simple_read",
+      "track_ok": true,
+      "trace_id": "tr_fcbd143cf4d2"
+    }
+  ]
+}

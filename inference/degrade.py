@@ -29,6 +29,8 @@ from typing import Any
 PROBE_TIMEOUT_S = 3.0
 CACHE_TTL_S = 20.0
 _CACHE: dict[str, Any] = {"at": 0.0, "result": None}
+# ниже TTL — «свежая» проверка; кэш не должен прятать живой отказ в демо
+HEALTH_TTL_S = 5.0
 
 NONE_NOTICE = (
     "Сейчас я не могу ответить: сервисы модели временно недоступны. "
@@ -41,13 +43,12 @@ NOTICES = {
             "Этот запрос требует облачной модели, а она сейчас недоступна. "
             "Простые вопросы о ваших счетах и картах я отвечу прямо сейчас."
         ),
-        "default": "Часть моделей сейчас недоступна — ответ может быть короче обычного.",
     },
     "cloud_only": {
-        "default": (
-            "Локальный сервер модели не ответил — запрос обработан облаком. "
-            "Клиенту сообщаем причину честно, без выдумывания."
-        ),
+        "simple_read": "Локальный сервер модели не ответил — ответ пришёл от облака.",
+        "kb": "Локальный сервер модели не ответил — ответ пришёл от облака.",
+        "action": "Локальный сервер модели не ответил — действие оформлено облаком.",
+        "complex": "Локальный сервер модели не ответил — ответ пришёл от облака.",
     },
 }
 
@@ -62,12 +63,19 @@ def _base_url(provider) -> str:
 
 
 def _probe(provider) -> bool:
+    """Жив ли сервер модели: /models ответил без транспортной ошибки.
+
+    Ключ здесь не проверяется: 401 от облака — это «сервис жив, токен
+    менять не надо», а не «облако упало». Недоступность — только сеть,
+    таймаут или 5xx.
+    """
     base = _base_url(provider)
     if not base:
         return False
     try:
         with httpx.Client(trust_env=False, timeout=PROBE_TIMEOUT_S) as client:
-            return client.get(f"{base}/models").status_code == 200
+            status = client.get(f"{base}/models").status_code
+        return status < 500
     except Exception:  # noqa: BLE001 — недоступность — результат пробы
         return False
 
@@ -80,11 +88,11 @@ def _probe_all(providers) -> dict[str, bool]:
 
 
 def check(providers) -> dict:
-    """Живы ли провайдеры → режим деградации (кэш на CACHE_TTL_S секунд)."""
+    """Живы ли провайдеры → режим деградации (кэш на HEALTH_TTL_S секунд)."""
     names = [p.name for p in providers]
     now = time.monotonic()
     cached = _CACHE["result"]
-    if cached is not None and cached.get("names") == names and now - _CACHE["at"] < CACHE_TTL_S:
+    if cached is not None and cached.get("names") == names and now - _CACHE["at"] < HEALTH_TTL_S:
         return cached["mode"]
     alive = _probe_all(providers)
     local = alive.get("local", False)
@@ -108,8 +116,9 @@ def notice_for(mode: str, track: str = "") -> str:
         return ""
     if mode == "none":
         return NONE_NOTICE
-    by_track = NOTICES.get(mode) or {}
-    return by_track.get(track or "default") or by_track.get("default", "")
+    # no default: текста «что-то упало» без последствий для запроса не
+    # выдаём — local_only затрагивает только complex, cloud_only — все треки
+    return (NOTICES.get(mode) or {}).get(track or "", "")
 
 
 def clear_cache() -> None:

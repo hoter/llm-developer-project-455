@@ -1,0 +1,11 @@
+# 100_hybrid_route — сложный запрос уходит в облако (гибрид)
+#
+# Ожидание provider сверяет llm_calls последнего хода: сложный трек
+# (question + operation + rule) обслуживает облако, анонимизированный.
+name: 100_hybrid_route
+user: anna
+turns:
+  - say: почему у меня списали 290 рублей комиссии за снятие наличных?
+    expect:
+      provider: cloud
+      reply_contains: ["290"]

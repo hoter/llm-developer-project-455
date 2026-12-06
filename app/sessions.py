@@ -27,6 +27,7 @@ class Session:
     thread: list = field(default_factory=list)   # история планировщика
     trace: list[str] = field(default_factory=list)
     trace_id: str = ""                           # сквозной id текущего хода
+    track: str = ""                              # трек router текущего хода (simple_read|kb|action|complex)
     planner: object | None = None                # собирается лениво на первом ходе
     pending_card: object | None = None           # живая карточка подтверждения
     pep: object | None = None                    # клиент PDP, заводится лениво

@@ -1,6 +1,8 @@
 """Запуск сервисов контура одной командой.
 
     python -m scripts.dev_up            # stand, pdp, guardrail, actions, api
+    python -m scripts.dev_up down       # остановить запущенные (по PID-файлам)
+    python -m scripts.dev_up restart api # перезапустить только api
     python -m scripts.dev_up api        # только api (с захватом LLM_CAPTURE_DIR)
     python -m scripts.dev_up actions    # только action-MCP
 
@@ -58,14 +60,37 @@ SERVICES = {
 }
 
 
+def stop(names: list[str]) -> None:
+    """Остановить сервисы по PID-файлам (start_new_session: процесс = группа)."""
+    for name in names:
+        pid_file = RUN / f"{name}.pid"
+        if not pid_file.exists():
+            continue
+        try:
+            pid = int(pid_file.read_text().strip())
+            os.killpg(pid, 15)
+            print(f"{name}: остановлен (pid {pid})")
+        except (ValueError, ProcessLookupError, PermissionError):
+            print(f"{name}: уже не работает")
+        pid_file.unlink(missing_ok=True)
+
+
 def main() -> int:
-    wanted = sys.argv[1:] or list(SERVICES)
+    args = sys.argv[1:]
+    if args and args[0] in ("down", "restart"):
+        names = args[1:] or [n for n in SERVICES if (RUN / f"{n}.pid").exists()]
+        stop(names)
+        if args[0] == "down":
+            return 0
+        args = args[1:]
+    wanted = args or list(SERVICES)
     unknown = [name for name in wanted if name not in SERVICES]
     if unknown:
         print(f"неизвестно: {unknown}; есть: {list(SERVICES)}")
         return 1
     for name in wanted:
         proc = SERVICES[name]()
+        (RUN / f"{name}.pid").write_text(str(proc.pid), encoding="utf-8")
         print(f"{name}: pid {proc.pid} → runs/dev/{name}.log")
         time.sleep(1)
     return 0
