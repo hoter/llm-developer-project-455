@@ -1,6 +1,13 @@
 {
-  "current": "v0.1",
-  "models": {},
+  "current": "v0.2",
+  "models": {
+    "qwen3-4b": {
+      "file": "qwen3-4b-q4km.gguf",
+      "sha256": "7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5",
+      "bytes": 2497280256,
+      "path": "/home/dev/projects/llm-developer-project-455/models/qwen3-4b-q4km.gguf"
+    }
+  },
   "releases": {
     "v0.1": {
       "date": "2026-12-06T17:26:40",
@@ -13,7 +20,46 @@
         "name": "cloud",
         "model": "deepseek-flash"
       }
+    },
+    "v0.2": {
+      "date": "2026-12-06T18:34:51",
+      "git_rev": "12573cc",
+      "run": "runs/2026-12-06_1834_run",
+      "status": "stable",
+      "notes": "Qwen3-4B Q4_K_M, CPU; routing=rule (baseline: 1.0 на 14 сценарях, prompt 1.0 но медленнее и ненадёжнее); LLM_MAX_TOKENS=512, ctx 16384",
+      "model": "qwen3-4b",
+      "launch": {
+        "cmd": "llama-server",
+        "args": [
+          "--threads",
+          "12",
+          "-c",
+          "16384",
+          "--jinja",
+          "--reasoning-budget",
+          "0",
+          "--context-shift",
+          "--kv-unified"
+        ],
+        "note": "args — флаги стека сверх базовых из scripts/launch_local.py (--launch-args)"
+      },
+      "provider": {
+        "name": "local",
+        "model": "qwen3-4b"
+      },
+      "router": {
+        "mode": "rule",
+        "provider_map": {
+          "simple_read": "local",
+          "kb": "local",
+          "action": "local",
+          "complex": "cloud"
+        }
+      }
     }
   },
-  "_comment": "Заполняется scripts/release.py (выпуск). current — выпущенная версия; models — GGUF вне git с sha256; releases — версия = модель + промпты (git rev) + параметры инференса + прогон-доказательство."
+  "routing": {
+    "mode": "rule",
+    "policy": "simple_read|kb|action → local; complex → cloud (see versions[*].router)"
+  }
 }
