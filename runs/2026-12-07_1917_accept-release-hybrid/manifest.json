@@ -1,0 +1,23 @@
+{
+  "date": "2026-12-07T19:17:35",
+  "git_rev": "abb2233",
+  "battery_version": "118bbb42b4ca",
+  "provider": {
+    "name": "local",
+    "model": "qwen3-4b"
+  },
+  "inference": {
+    "temperature": 0.1,
+    "seed": 17,
+    "guided": false,
+    "provider_order": [
+      "local",
+      "cloud"
+    ],
+    "routing_mode": "rule"
+  },
+  "model_version": "",
+  "label": "accept-release-hybrid",
+  "notes": "",
+  "run": "2026-12-07_1917_accept-release-hybrid"
+}

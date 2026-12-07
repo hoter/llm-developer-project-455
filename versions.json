@@ -1,5 +1,5 @@
 {
-  "current": "v0.1",
+  "current": "v0.3",
   "models": {
     "qwen3-4b": {
       "file": "qwen3-4b-q4km.gguf",
@@ -56,17 +56,46 @@
           "complex": "cloud"
         }
       }
+    },
+    "v0.3": {
+      "date": "2026-12-07T19:17:39",
+      "git_rev": "abb2233",
+      "run": "runs/2026-12-07_1917_accept-release-hybrid",
+      "status": "stable",
+      "notes": "hybrid local-first (router=rule, complex→cloud после анонимайзера); fail-closed guardrail до модели; 14/14, routing 1.0; run 2026-12-07_1917_accept-release-hybrid",
+      "model": "qwen3-4b",
+      "launch": {
+        "cmd": "llama-server",
+        "args": [
+          "--threads",
+          "12",
+          "-c",
+          "16384",
+          "--jinja",
+          "--reasoning-budget",
+          "0",
+          "--context-shift",
+          "--kv-unified"
+        ],
+        "note": "args — флаги стека сверх базовых из scripts/launch_local.py (--launch-args)"
+      },
+      "provider": {
+        "name": "local",
+        "model": "qwen3-4b"
+      },
+      "router": {
+        "mode": "rule",
+        "provider_map": {
+          "simple_read": "local",
+          "kb": "local",
+          "action": "local",
+          "complex": "cloud"
+        }
+      }
     }
   },
   "routing": {
     "mode": "rule",
     "policy": "simple_read|kb|action → local; complex → cloud (see versions[*].router)"
-  },
-  "_rollbacks": [
-    {
-      "date": "2026-12-06T18:41:47",
-      "from": "v0.2",
-      "to": "v0.1"
-    }
-  ]
+  }
 }
