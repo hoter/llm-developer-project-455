@@ -16,3 +16,4 @@ data/finetune/sharegpt.json
 
 # логи сервисов, поднятых scripts/dev_up.py
 runs/dev/
+runs/accept/
