@@ -37,6 +37,7 @@
 
 | режим | прогон | outcome | routing |
 |---|---|---|---|
+| `ok` | `2026-12-07_1958_accept-final` | 14/14 | 1.0 |
 | `ok` | `2026-12-07_0054_hybrid-ok` | 14/14 | 1.0 |
 | `cloud_only` | `2026-12-07_0035_mode-cloud_only` | 14/14 | 1.0 |
 | `cloud_only` | `2026-12-07_0036_mode-cloud_only-2` | 14/14 | 1.0 |
@@ -49,6 +50,13 @@
 | (а) локаль down | локальный сервер остановлен | simple → local (вопрос до отказа); complex → ограниченный ответ, SSE без `error` |
 | (б) облако down | `LLM_CLOUD_BASE_URL` на мёртвый порт (503) в процессе api | simple → local; complex — ограниченный ответ; батарея `local_only` 13/14 |
 | (в) оба down | локали нет, облако на мёртвом порту | `NONE_NOTICE` с тикетом, SSE без `error` |
+
+Шаг приёмки (10): тикет в режиме `none` теперь создаётся и пишется в
+`audit_log` (`degrade` → escalated, `degrade:ticket` → created); текст
+«обращение передано оператору» больше не звучит без тикета. `guardrail`
+fail-closed решает по треку **до вызова модели**: действие/complex при
+`/admin/down` получает `REFUSAL_GUARDRAIL_DOWN_ACTION` (аудит
+`guardrail:turn` → guardrail_degraded), чтение продолжается.
 
 Матрица диалогов на адаптированной модели: `make scenarios` (режим `ok`),
 `100_hybrid_route` — complex-запрос ушёл в `provider: cloud`.

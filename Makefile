@@ -101,7 +101,7 @@ metrics:
 tco:
 	python -m scripts.tco --from-llm-calls --hardware-cost 120000 --power-w 400 \
 		--kwh-price 6 --amort-years 4 --dialogs-per-month 50000 \
-		--gate-run 2026-12-07_1846_accept-hybrid-final \
+		--gate-run 2026-12-07_1958_accept-final \
 		--baseline-run 2026-12-07_0036_mode-cloud_only-2
 
 economics: metrics tco

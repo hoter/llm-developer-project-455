@@ -1,0 +1,23 @@
+{
+  "date": "2026-12-07T19:58:58",
+  "git_rev": "03d6f84",
+  "battery_version": "118bbb42b4ca",
+  "provider": {
+    "name": "local",
+    "model": "qwen3-4b"
+  },
+  "inference": {
+    "temperature": 0.1,
+    "seed": 17,
+    "guided": false,
+    "provider_order": [
+      "local",
+      "cloud"
+    ],
+    "routing_mode": "rule"
+  },
+  "model_version": "v0.3",
+  "label": "accept-final",
+  "notes": "",
+  "run": "2026-12-07_1958_accept-final"
+}
