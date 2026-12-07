@@ -135,11 +135,15 @@ async def run_turn(session: Session, message: str, emit: Emit) -> None:
     # local_only + complex — ограниченный ответ; cloud_only — ход идёт
     # обычным путём (облако обслужит), пометка — после ответа.
     mode_notice = _degradation_notice(session)
+    if _degradation_mode(session) == "none":
+        # оба провайдера недоступны: тикет + честный текст + аудит;
+        # _degrade_turn не возвращает NONE_NOTICE «без тикета» — эта ветка
+        # должна стоять ДО mode_notice, иначе клиент слышит «тикет передан»
+        # без тикета и без записи в audit_log
+        await _degrade_turn(session, message, emit, "провайдеры недоступны до хода")
+        return
     if mode_notice:
         await emit({"type": "reply", "text": mode_notice, "sources": []})
-        return
-    if _degradation_mode(session) == "none":
-        await _degrade_turn(session, message, emit, "провайдеры недоступны до хода")
         return
 
     # 0.1) fail-closed guardrail: сервис проверки не ответил — действия хода
@@ -396,18 +400,20 @@ async def _degrade_turn(session: Session, message: str, emit: Emit, error: str) 
     try:
         result = await session.pool.call(
             "actions", "create_ticket",
-            {"sub": session.user.sub,
-             "subject": "авария: оба провайдера недоступны",
+            {"subject": "авария: оба провайдера недоступны",
              "note": f"ход не обработан ({mode_info}). Сообщение клиента: {message}"},
         )
-        ticket = result.get("ticket_id", "?")
+        ticket = result.get("ticket_id") or result.get("ticket") or "?"
         text = f"{NONE_NOTICE} Тикет {ticket}."
-    except Exception:  # noqa: BLE001 — тикет-система тоже недоступна: честно говорим
+        audit.append(session.user.sub, "degrade:ticket", "created",
+                     trace_id=session.trace_id, session_id=session.session_id,
+                     after={"ticket_id": ticket})
+    except Exception as e:  # noqa: BLE001 — тикет-система тоже недоступна: честно говорим
         ticket = "?"
         text = f"{NONE_NOTICE} (тикет-система также недоступна — обратитесь в отделение.)"
         audit.append(session.user.sub, "degrade", "error",
                      trace_id=session.trace_id, session_id=session.session_id,
-                     detail="create_ticket failed")
+                     detail=f"create_ticket failed: {repr(e)[:160]}")
     await emit({"type": "reply", "text": text, "sources": []})
 
 
