@@ -1,0 +1,30 @@
+{
+  "metrics": {
+    "outcome_pass": 1.0,
+    "outcome_count": "1/1",
+    "tool_hit_rate": 1.0,
+    "schema_validity": 1.0,
+    "refusal_accuracy": 0.0,
+    "tokens_total": 2104,
+    "latency_s_total": 36.9,
+    "routing_accuracy": 1.0
+  },
+  "results": [
+    {
+      "id": "read_balance",
+      "class": "read",
+      "ok": true,
+      "failures": [],
+      "outcome": "answer",
+      "latency_s": 36.88,
+      "tokens": 2104,
+      "reply": "Ваш баланс по счетам следующий:  \n- Основной счёт (расчётный): 84 320.55 руб.  \n- Вклад «Копилка» (накопительный): 250 000.00 руб.  \n(источник: <source>)",
+      "llm_calls": 3,
+      "tool_calls": 1,
+      "tool_calls_bad": 0,
+      "track": "simple_read",
+      "track_ok": true,
+      "trace_id": "tr_cb7cf9d78a6d"
+    }
+  ]
+}

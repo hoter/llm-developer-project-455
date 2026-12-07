@@ -1,0 +1,23 @@
+{
+  "date": "2026-12-07T18:46:15",
+  "git_rev": "f93241a",
+  "battery_version": "118bbb42b4ca",
+  "provider": {
+    "name": "local",
+    "model": "qwen3-4b"
+  },
+  "inference": {
+    "temperature": 0.1,
+    "seed": 17,
+    "guided": false,
+    "provider_order": [
+      "local",
+      "cloud"
+    ],
+    "routing_mode": "rule"
+  },
+  "model_version": "",
+  "label": "accept-hybrid-final",
+  "notes": "",
+  "run": "2026-12-07_1846_accept-hybrid-final"
+}
