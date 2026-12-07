@@ -58,9 +58,9 @@
       }
     },
     "v0.3": {
-      "date": "2026-12-07T19:36:11",
-      "git_rev": "0f80ab5",
-      "run": "runs/2026-12-07_1936_accept-repromote-hybrid",
+      "date": "2026-12-07T19:58:00",
+      "git_rev": "03d6f84",
+      "run": "runs/2026-12-07_1958_accept-final",
       "status": "stable",
       "notes": "гибрид local-first (router=rule, complex→cloud после анонимайзера); fail-closed guardrail до модели; 14/14, routing 1.0; откат v0.3→v0.2 воспроизведён",
       "model": "qwen3-4b",
