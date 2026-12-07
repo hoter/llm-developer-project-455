@@ -1,5 +1,5 @@
 .PHONY: help install setup test infra migrate seed stand api actions pdp guardrail snapshot smoke hooks \
-	eval gate smoke-battery scenarios dataset release verify rollback metrics tco reset
+	eval gate smoke-battery scenarios dataset release verify rollback metrics tco economics reset
 
 help:
 	@echo "make install    - зависимости (pip install -r requirements.txt)"
@@ -25,6 +25,7 @@ help:
 	@echo "make rollback   - откат: python -m scripts.rollback v0.X"
 	@echo "make metrics    - отчёт по llm_calls"
 	@echo "make tco        - стоимость диалога и break-even"
+	@echo "make economics  - metrics + tco на фактических данных"
 	@echo "make reset      - вернуть демо-данные моков в исходное"
 
 install:
@@ -98,7 +99,12 @@ metrics:
 	python -m scripts.metrics_report
 
 tco:
-	python -m scripts.tco
+	python -m scripts.tco --from-llm-calls --hardware-cost 120000 --power-w 400 \
+		--kwh-price 6 --amort-years 4 --dialogs-per-month 50000 \
+		--gate-run 2026-12-07_1846_accept-hybrid-final \
+		--baseline-run 2026-12-07_0036_mode-cloud_only-2
+
+economics: metrics tco
 
 reset:
 	curl -s -X POST http://127.0.0.1:8100/mock/admin/reset

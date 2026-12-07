@@ -142,6 +142,24 @@ async def run_turn(session: Session, message: str, emit: Emit) -> None:
         await _degrade_turn(session, message, emit, "провайдеры недоступны до хода")
         return
 
+    # 0.1) fail-closed guardrail: сервис проверки не ответил — действия хода
+    # не готовим и не исполняем, чтение продолжается (guard_ok=False в PDP
+    # отсекает prepare_; здесь — честный отказ без ложного ответа модели).
+    # Решение принимается ДО модели: иначе агент действия попробует
+    # prepare_, получит отказ PDP и скажет клиенту «нет прав», что неправда.
+    session.guard_state["ok_reason"] = ""
+    if not verdict.available:
+        from inference.router import classify
+
+        track = session.track or classify(message)
+        if track in ("action", "complex"):
+            session.guard_state["ok_reason"] = "guardrail_unavailable"
+            audit.append(session.user.sub, "guardrail:turn", "guardrail_degraded",
+                         trace_id=session.trace_id, session_id=session.session_id,
+                         detail=f"fail-closed: {track} не исполняется без проверки безопасности")
+            await emit({"type": "reply", "text": REFUSAL_GUARDRAIL_DOWN_ACTION, "sources": []})
+            return
+
     runs: list[dict] | None = None
     try:
         # 2) план → агенты → редактор: любое падение модели — деградация,
