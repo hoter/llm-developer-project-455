@@ -97,5 +97,12 @@
   "routing": {
     "mode": "rule",
     "policy": "simple_read|kb|action → local; complex → cloud (see versions[*].router)"
-  }
+  },
+  "_rollbacks": [
+    {
+      "date": "2026-12-07T19:19:25",
+      "from": "v0.3",
+      "to": "v0.2"
+    }
+  ]
 }
