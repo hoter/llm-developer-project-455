@@ -49,7 +49,7 @@ SERVICES = {
         "actions",
         [PY, "-m", "uvicorn", "actions.server:app", "--host", "127.0.0.1",
          "--port", "8220", "--log-level", "warning"],
-        PYTHONPATH=str(ROOT / "actions"),
+        PYTHONPATH=f"{ROOT}:{ROOT / 'actions'}",
     ),
     "api": lambda: _spawn(
         "api",

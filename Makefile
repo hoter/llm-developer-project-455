@@ -1,5 +1,19 @@
 .PHONY: help install setup test infra migrate seed stand api actions pdp guardrail snapshot smoke hooks \
-	eval gate smoke-battery scenarios dataset release verify rollback metrics tco economics reset
+	eval gate smoke-battery scenarios dataset release verify rollback metrics tco economics reset \
+	bootstrap local
+
+# Интерпретатор: .venv, если он есть (make setup ставит зависимости туда),
+# иначе python3 из PATH. PYTHONPYCACHEPREFIX вне дерева: фоновые процессы
+# из читаемого каталога не должны писать в репозиторий.
+PY ?= $(if $(wildcard .venv/bin/python),.venv/bin/python,python3)
+export PYTHONPYCACHEPREFIX ?= $(CURDIR)/.pycache
+
+# Подъём с нуля без .env: конфигурацию берём из примера, данные стенда
+# (карты, счета) без изменений. Если конфигурация для вашей установки
+# (ключ облака, путь к GGUF) нужна — положите .env перед make setup.
+.env:
+	cp .env.example .env
+	@echo "создан .env из .env.example — заполните ключи/путь к GGUF, если нужно"
 
 help:
 	@echo "make install    - зависимости (pip install -r requirements.txt)"
@@ -28,78 +42,97 @@ help:
 	@echo "make economics  - metrics + tco на фактических данных"
 	@echo "make reset      - вернуть демо-данные моков в исходное"
 
-install:
-	python -m pip install -r requirements.txt
+# Зависимости ставим в .venv (если его нет — создаём от текущего интерпретатора):
+# затем $(PY) указывает туда, и все цели пользуются одним окружением.
+ROOT := $(CURDIR)
 
-setup: install migrate seed
+install:
+	@if [ ! -x .venv/bin/python ]; then $(PY) -m venv .venv; fi
+	.venv/bin/python -m pip install -q -r requirements.txt
+
+setup: install migrate seed local
 
 test: smoke
+
+bootstrap: .env setup
+	@echo "готово: .env, зависимости, база. Дальше: make stand/api/actions/pdp/guardrail"
+
+# GGUF не в git (models/ в .gitignore): положите файл по пути
+# LLM_LOCAL_MODEL_PATH; уже поднятый llama-server не трогаем.
+local:
+	@if curl -sf -o /dev/null "$$($(PY) -c 'import os;print(os.environ.get("LLM_LOCAL_BASE_URL","http://127.0.0.1:8081/v1").rstrip("/"))')/models"; then \
+		echo "локальный сервер уже отвечает — запуск не нужен"; \
+	elif [ -f "$$($(PY) -c 'import os;print(os.environ.get("LLM_LOCAL_MODEL_PATH",""))')" ]; then \
+		$(PY) -m scripts.launch_local; \
+	else \
+		echo "GGUF не найден (LLM_LOCAL_MODEL_PATH) — положите файл модели; без него чат пойдёт в облако"; \
+	fi
 
 infra:
 	docker compose -p bank-chat-ai up -d
 
-migrate:
-	python -m core.db migrate
+migrate: .env
+	$(PY) -m core.db migrate
 
-seed:
-	python -m core.seed
+seed: .env
+	$(PY) -m core.seed
 
-stand:
-	python stand.py
+stand: .env
+	$(PY) stand.py
 
-api:
-	uvicorn app.main:app --host 127.0.0.1 --port $$(python -c 'from core import config; print(config.BACKEND_PORT)') --log-level warning
+api: .env
+	PYTHONPATH="$(CURDIR)/actions" $(PY) -m uvicorn app.main:app --host 127.0.0.1 --port $$($(PY) -c 'from core import config; print(config.BACKEND_PORT)') --log-level warning
 
-actions:
-	uvicorn actions.server:app --host 127.0.0.1 --port $$(python -c 'from core import config; print(config.ACTIONS_PORT)') --log-level warning
+actions: .env
+	PYTHONPATH="$(CURDIR)/actions" $(PY) -m uvicorn actions.server:app --host 127.0.0.1 --port $$($(PY) -c 'from core import config; print(config.ACTIONS_PORT)') --log-level warning
 
-pdp:
-	python -m pdp.service
+pdp: .env
+	$(PY) -m pdp.service
 
-guardrail:
-	python -m guardrail.service
+guardrail: .env
+	$(PY) -m guardrail.service
 
-snapshot:
-	python -m kb.build_snapshot
+snapshot: .env
+	$(PY) -m kb.build_snapshot
 
-smoke:
-	python tests/smoke.py
+smoke: .env
+	$(PY) tests/smoke.py
 
 hooks:
 	git config core.hooksPath .githooks
 
-eval:
-	python -m evals.run_evals
+eval: .env
+	$(PY) -m evals.run_evals
 
 gate:
 	@test -f runs/last/metrics.json || { echo "нет runs/last — сначала прогон: make eval"; exit 1; }
-	@HOOKS_PATH="$$(git config --get core.hooksPath)" python -c "import os;print('хук перед push:', os.environ.get('HOOKS_PATH') or 'НЕ настроен — make hooks')"
-	@echo "провайдер в .env: $${LLM_PROVIDER_ORDER:-не задан}; runs/last: $$(python -c 'import json;m=json.load(open("runs/last/manifest.json"));p=m.get("provider") or {};print(p.get("name","?"),"/",p.get("model","?"))' 2>/dev/null)"
-	python -m evals.gate
+	@HOOKS_PATH="$$(git config --get core.hooksPath)" $(PY) -c "import os;print('хук перед push:', os.environ.get('HOOKS_PATH') or 'НЕ настроен — make hooks')"
+	@echo "провайдер в .env: $${LLM_PROVIDER_ORDER:-не задан}; runs/last: $$($(PY) -c 'import json;m=json.load(open("runs/last/manifest.json"));p=m.get("provider") or {};print(p.get("name","?"),"/",p.get("model","?"))' 2>/dev/null)"
+	$(PY) -m evals.gate
 
-smoke-battery:
-	python -m evals.smoke_battery
+smoke-battery: .env
+	$(PY) -m evals.smoke_battery
 
-scenarios:
-	python scripts/run_scenarios.py
+scenarios: .env
+	$(PY) scripts/run_scenarios.py
 
-dataset:
-	python -m scripts.build_dataset --all
+dataset: .env
+	$(PY) -m scripts.build_dataset --all
 
-release:
-	python -m scripts.release
+release: .env
+	$(PY) -m scripts.release
 
-verify:
-	python -m scripts.check_version
+verify: .env
+	$(PY) -m scripts.check_version
 
 rollback:
-	python -m scripts.rollback
+	$(PY) -m scripts.rollback
 
-metrics:
-	python -m scripts.metrics_report
+metrics: .env
+	$(PY) -m scripts.metrics_report
 
-tco:
-	python -m scripts.tco --from-llm-calls --hardware-cost 120000 --power-w 400 \
+tco: .env
+	$(PY) -m scripts.tco --from-llm-calls --hardware-cost 120000 --power-w 400 \
 		--kwh-price 6 --amort-years 4 --dialogs-per-month 50000 \
 		--gate-run 2026-12-07_1958_accept-final \
 		--baseline-run 2026-12-07_0036_mode-cloud_only-2

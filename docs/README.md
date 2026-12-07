@@ -5,7 +5,7 @@
 ## Быстрый старт
 
 ```bash
-python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 cp .env.example .env            # заполнить провайдеров модели
 make infra && make migrate && make seed
 make stand                      # терминал 1: стенд :8100
@@ -36,6 +36,40 @@ grep -rn "TODO(" inference/ scripts/ evals/
 | `TODO(экономика)` | _scripts/tco.py_, _scripts/metrics_report.py_, _docs/economics.md_ | `python tests/smoke.py 12` |
 
 Контур (_stand.py_, _core/_, _services/_, _actions/_, _app/_), раннеры, каркас батареи, гейт и хук перед push готовы. Их правка нужна только при явной причине.
+
+## Запуск с нуля (репозиторий без `.env`)
+
+`make` сам подставит интерпретатор: `.venv/bin/python`, если есть, иначе
+`python3`. `make setup` создаёт `.venv` и ставит зависимости туда, а если
+`.env` нет — копирует `.env.example` (ключи облака и путь к GGUF
+заполняются по необходимости; без них чат работает на локали).
+
+```bash
+make infra                      # postgres+pgvector (docker compose)
+make setup                      # .venv, зависимости, migrate, seed, запуск локали (если GGUF есть)
+make stand                      # пять процессов — по одному терминалу каждый
+make pdp
+make guardrail
+make actions
+make api
+python tests/smoke.py           # контур зелёный
+```
+
+Модель. GGUF не лежит в git (`models/` в `.gitignore`). Положите файл по
+пути `LLM_LOCAL_MODEL_PATH` из `.env.example` (`models/qwen3-4b-q4km.gguf`)
+и запустите `make local` — цель поднимет `llama-server` только если он
+ещё не отвечает. Без модели группа 1 и чат идут в облако (нужен
+`LLM_CLOUD_*`), локальные метрики снять нельзя.
+
+`make bootstrap` = `make .env` + `make setup` — база из примера конфигурации.
+
+## Артефакты приёмки
+
+- `docs/benchmarks.md` — TTFT p50/p95 и токены/с на `bench/prompts.json`.
+- `docs/economics.md`, `make metrics`, `make tco` — стоимость сценария на трёх конфигурациях и break-even.
+- `docs/acceptance.md` — отчёт приёмки по чек-листу с артефактами и командами воспроизведения.
+- `docs/versions.md`, `versions.json` — выпуски, теги и прогоны-доказательства.
+- `runs/` — история батареи (красные прогоны остаются) и `runs/bench/`; `runs/accept/` — журналы приёмки (в git не входят, команды в отчёте).
 
 ## Группы smoke
 
